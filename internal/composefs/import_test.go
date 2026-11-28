@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-wasmcontainers/compose"
 )
@@ -69,8 +70,15 @@ func FuzzComposeImport(f *testing.F) {
 func refused(t *testing.T, files []File) {
 	t.Helper()
 	var s Store
-	if err := s.Import(files); err != nil {
-		return // refused before a byte was kept
+	done := make(chan error, 1)
+	go func() { done <- s.Import(files) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			return // refused before a byte was kept
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the import is walking the expansion instead of bounding it")
 	}
 	p, err := load(&s)
 	if err == nil {
