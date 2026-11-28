@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func wide(strBytes, uses int) string {
@@ -65,6 +66,26 @@ func TestCheckExpansionBoundary(t *testing.T) {
 	}
 	if got := add(sat, sat); got != sat {
 		t.Errorf("add saturates at %d, got %d", sat, got)
+	}
+}
+
+// The size of a node is computed once: 40 levels of nine aliases each would
+// take 9^40 steps without it. A hang is reported as a failure.
+func TestCheckExpansionIsLinear(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("a0: &a0 [lol]\n")
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&b, "a%d: &a%d [*a%d, *a%d, *a%d, *a%d, *a%d, *a%d, *a%d, *a%d, *a%d]\n", i, i, i-1, i-1, i-1, i-1, i-1, i-1, i-1, i-1, i-1)
+	}
+	done := make(chan error, 1)
+	go func() { done <- CheckExpansion([]File{{Name: "c.yaml", Data: []byte(b.String())}}) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrExpansion) {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the expansion is being walked, not computed")
 	}
 }
 

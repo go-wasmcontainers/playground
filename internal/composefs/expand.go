@@ -1,10 +1,8 @@
 package composefs
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 
 	"go.yaml.in/yaml/v3"
@@ -33,11 +31,7 @@ func CheckExpansion(files []File) error {
 		if f.Name == ".env" {
 			continue
 		}
-		n, ok := expandedSize(f.Data)
-		if !ok {
-			return fmt.Errorf("%w (in %q)", ErrExpansion, f.Name)
-		}
-		total += n
+		total = add(total, expandedSize(f.Data))
 		if total > MaxExpandedBytes {
 			return fmt.Errorf("%w (in %q)", ErrExpansion, f.Name)
 		}
@@ -49,25 +43,15 @@ func CheckExpansion(files []File) error {
 // overflow.
 const sat = int64(math.MaxInt64 / 4)
 
-// expandedSize returns the scalar bytes of every document of data, aliases
-// counted at every use, saturating; ok is false when it exceeds the bound.
-func expandedSize(data []byte) (int64, bool) {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	var total int64
-	for {
-		var doc yaml.Node
-		if err := dec.Decode(&doc); err != nil {
-			if errors.Is(err, io.EOF) {
-				return total, true
-			}
-			return total, true // unparsable: the loader refuses it
-		}
-		w := &sizer{memo: map[*yaml.Node]int64{}, active: map[*yaml.Node]bool{}}
-		total += w.size(&doc)
-		if total > MaxExpandedBytes {
-			return total, false
-		}
-	}
+// expandedSize returns the scalar bytes of the first document of data, aliases
+// counted at every use, saturating. A second document, or a file that does not
+// parse, is refused by the compose loader, so an error leaves the size of
+// whatever was read (nothing).
+func expandedSize(data []byte) int64 {
+	var doc yaml.Node
+	_ = yaml.Unmarshal(data, &doc)
+	w := &sizer{memo: map[*yaml.Node]int64{}, active: map[*yaml.Node]bool{}}
+	return w.size(&doc)
 }
 
 type sizer struct {
@@ -80,9 +64,6 @@ type sizer struct {
 func add(a, b int64) int64 { return min(a+b, sat) }
 
 func (w *sizer) size(n *yaml.Node) int64 {
-	if n == nil {
-		return 0
-	}
 	if v, ok := w.memo[n]; ok {
 		return v
 	}
