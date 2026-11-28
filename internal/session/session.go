@@ -118,6 +118,7 @@ type Session struct {
 
 	composeOnce  sync.Once
 	composeFiles *composefs.Store
+	imp          importedProject
 }
 
 // ComposeFiles is the directory `wctr compose` reads: in memory, empty until
@@ -241,25 +242,31 @@ func (s *Session) RunIO(ctx context.Context, line string, in io.Reader, out io.W
 	case "models":
 		return Result{Code: s.models(w, words[1:])}
 	case "wctr":
-		cmd := cli.RootCmd(s.CLIOptions())
-		// As cmd/wctr: the root's flags are read before the subcommand,
-		// so each subcommand keeps its own short flags (compose's -f is
-		// --file, logs' -f is --follow).
-		cmd.TraverseChildren = true
-		cmd.SetIn(in)
-		cmd.SetOut(w)
-		cmd.SetErr(w)
-		cmd.SetArgs(words[1:])
-		if err := cmd.ExecuteContext(ctx); err != nil {
-			return Result{Code: cli.Report(w, err)}
-		}
-		return Result{}
+		return s.wctr(ctx, words[1:], in, w, w)
 	case "docker", "podman", "nerdctl":
 		fmt.Fprintf(w, "%s: command not found; this playground's container command is wctr (try: wctr run --rm hello)\n", words[0])
 		return Result{Code: 127}
 	}
 	fmt.Fprintf(w, "%s: command not found (type help)\n", words[0])
 	return Result{Code: 127}
+}
+
+// wctr runs the wctr CLI with its arguments, standard output to out and
+// standard error to errw (RunIO gives both the same writer).
+func (s *Session) wctr(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) Result {
+	cmd := cli.RootCmd(s.CLIOptions())
+	// As cmd/wctr: the root's flags are read before the subcommand,
+	// so each subcommand keeps its own short flags (compose's -f is
+	// --file, logs' -f is --follow).
+	cmd.TraverseChildren = true
+	cmd.SetIn(in)
+	cmd.SetOut(out)
+	cmd.SetErr(errw)
+	cmd.SetArgs(args)
+	if err := cmd.ExecuteContext(ctx); err != nil {
+		return Result{Code: cli.Report(errw, err)}
+	}
+	return Result{}
 }
 
 func (s *Session) help(w io.Writer) {
