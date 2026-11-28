@@ -122,6 +122,6 @@ func FuzzCheckExpansion(f *testing.F) {
 		if len(s) > 64<<10 {
 			t.Skip()
 		}
-		_ = CheckExpansion([]File{{Name: "c.yaml", Data: []byte(s)}})
+		_ = check(t, []File{{Name: "c.yaml", Data: []byte(s)}})
 	})
 }
