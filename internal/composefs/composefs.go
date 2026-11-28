@@ -90,6 +90,9 @@ func (s *Store) Import(files []File) error {
 	if err := Check(files); err != nil {
 		return err
 	}
+	if err := CheckExpansion(files); err != nil {
+		return err
+	}
 	m := make(fstest.MapFS, len(files))
 	for _, f := range files {
 		m[f.Name] = &fstest.MapFile{Data: append([]byte(nil), f.Data...), Mode: 0o444}

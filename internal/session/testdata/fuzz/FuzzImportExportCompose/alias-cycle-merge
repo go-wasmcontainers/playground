@@ -1,0 +1,5 @@
+go test fuzz v1
+string("compose.yaml")
+string("name: n\nx-a: &a {k: v}\nx-b: &b [*a, *a]\nservices:\n  s:\n    image: hello\n    labels: {<<: *a}\nx-c: &c [*c]\n")
+string("X=1\n")
+string("n")

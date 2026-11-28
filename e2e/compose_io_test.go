@@ -81,6 +81,14 @@ func TestComposeImportExport(t *testing.T) {
 	if v, _ := page.Evaluate(`() => window.__wctrComposeImport(["compose.yaml"], [42])`); v == "" {
 		t.Error("a non-text file was accepted")
 	}
+	// No files at all is a refusal, not a way to clear what is held; a file over
+	// the bound is refused before it is copied.
+	if v, _ := page.Evaluate(`() => window.__wctrComposeImport([], [])`); v == "" {
+		t.Error("an import of no files was accepted")
+	}
+	if v, _ := page.Evaluate(`() => window.__wctrComposeImport(["big.yaml"], ["a".repeat(5 << 20)])`); v == "" {
+		t.Error("a file over the bound was accepted")
+	}
 	if p := d.state(); p.LastCommand != "" && strings.Contains(p.LastCommand, "compose") {
 		t.Errorf("a refused import shows a command as run: %q", p.LastCommand)
 	}

@@ -56,8 +56,27 @@ func connectCompose(g js.Value, sess *session.Session, app *vm.App, q *mvvm.Queu
 			return refuse("import: no files")
 		}
 		n := a[0].Length()
+		if n == 0 {
+			return refuse("import: no files")
+		}
 		if n != a[1].Length() || n > composefs.MaxFiles {
 			return refuse("import: too many files")
+		}
+		// Sizes first: a string's length in UTF-16 units is never more than its
+		// bytes, so what is over the bound in units is refused before any copy
+		// into Go memory (composefs checks the exact bytes after).
+		var units int
+		for i := 0; i < n; i++ {
+			text := a[1].Index(i)
+			if text.Type() != js.TypeString {
+				return refuse("import: a file is not text")
+			}
+			// Neither Length nor Get takes a string value: box it for its length.
+			l := js.Global().Get("Object").Invoke(text).Get("length").Int()
+			units += l
+			if l > composefs.MaxFileBytes || units > composefs.MaxTotalBytes {
+				return refuse("import: the files are larger than the accepted size")
+			}
 		}
 		files := make([]composefs.File, 0, n)
 		for i := 0; i < n; i++ {

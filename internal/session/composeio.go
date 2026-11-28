@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/go-wasmcontainers/playground/internal/composefs"
 )
@@ -48,8 +50,62 @@ func (r ComposeReport) done(a []string, o string) {
 // importedProject is the project of the last successful import, which is the
 // only one ExportCompose serves.
 type importedProject struct {
+	// op serialises whole imports and exports: an import is its store write,
+	// its preview and its project, and two of them interleaved could leave the
+	// project of one over the files of the other.
+	op   sync.Mutex
 	mu   sync.Mutex
 	name string
+}
+
+// maxDocument is the most a `compose config` document may be, as the import
+// preview and as the export: larger is refused, never cut.
+var maxDocument = composefs.MaxExpandedBytes
+
+// capWriter keeps what is written to it up to max bytes and notes any excess.
+type capWriter struct {
+	buf  bytes.Buffer
+	max  int
+	over bool
+}
+
+func (c *capWriter) Write(p []byte) (int, error) {
+	if c.over || c.buf.Len()+len(p) > c.max {
+		c.over = true
+		return len(p), nil
+	}
+	return c.buf.Write(p)
+}
+
+// config runs `wctr <args>` with standard output and standard error apart: the
+// document is standard output alone, kept whole or reported as over the bound,
+// with no terminal rate limit in between.
+func (s *Session) config(ctx context.Context, args []string) (doc string, errText string, ok bool, over bool) {
+	stdout, stderr := &capWriter{max: maxDocument}, &capWriter{max: 4 << 10}
+	r := s.wctr(ctx, args, strings.NewReader(""), stdout, stderr)
+	errText = tidy(stderr.buf.String())
+	if errText == "" && r.Code != 0 {
+		errText = tidy(stdout.buf.String())
+	}
+	return stdout.buf.String(), errText, r.Code == 0, stdout.over
+}
+
+// tidy makes a command's own words fit a one-line status: no control
+// characters, at most 400 bytes.
+func tidy(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r == '‮' {
+			return -1
+		}
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, strings.TrimSpace(s))
+	if len(s) > 400 {
+		s = strings.ToValidUTF8(s[:400], "") + "..."
+	}
+	return s
 }
 
 func (p *importedProject) set(n string) { p.mu.Lock(); p.name = n; p.mu.Unlock() }
@@ -63,24 +119,32 @@ func (s *Session) HasCompose() bool { return len(s.ComposeFiles().Names()) > 0 }
 // `wctr compose config` over them as a preview, and reports the project and
 // the preview. It returns "" or the refusal (also reported through Failed).
 func (s *Session) ImportCompose(ctx context.Context, files []composefs.File, rep ComposeReport) string {
+	s.imp.op.Lock()
+	defer s.imp.op.Unlock()
 	if err := s.ComposeFiles().Import(files); err != nil {
-		s.imp.set("")
+		// Refused before a byte was kept: the files held, and the project they
+		// were imported as, are as they were.
 		rep.failed(err.Error())
 		return err.Error()
 	}
-	var out bytes.Buffer
-	r := s.Run(ctx, "wctr compose config", &out)
-	if r.Code != 0 {
-		s.imp.set("")
+	// From here the store holds the new files: until their preview succeeds no
+	// project is imported.
+	s.imp.set("")
+	args := []string{"compose", "config"}
+	doc, errText, ok, over := s.config(ctx, args)
+	if !ok || over {
 		rep.imported("")
-		msg := "import: compose config: " + strings.TrimSpace(out.String())
+		msg := "import: compose config: " + errText
+		if over {
+			msg = fmt.Sprintf("import: the resolved document is larger than %d bytes", maxDocument)
+		}
 		rep.failed(msg)
 		return msg
 	}
-	project := projectOf(out.String())
+	project := projectOf(doc)
 	s.imp.set(project)
 	rep.imported(project)
-	rep.done([]string{"compose", "config"}, out.String())
+	rep.done(args, doc)
 	return ""
 }
 
@@ -95,6 +159,8 @@ func (s *Session) ExportCompose(ctx context.Context, project string, rep Compose
 	if !projectName.MatchString(project) {
 		return fail("export: not a project name")
 	}
+	s.imp.op.Lock()
+	defer s.imp.op.Unlock()
 	if !s.HasCompose() {
 		return fail("export: the imported files are no longer held; import them again")
 	}
@@ -102,13 +168,15 @@ func (s *Session) ExportCompose(ctx context.Context, project string, rep Compose
 		return fail("export: only the imported project can be exported")
 	}
 	args := []string{"compose", "-p", project, "config"}
-	var out bytes.Buffer
-	r := s.Run(ctx, "wctr "+strings.Join(args, " "), &out)
-	if r.Code != 0 || out.Len() == 0 {
-		return fail("export: " + strings.TrimSpace(out.String()))
+	doc, errText, ok, over := s.config(ctx, args)
+	if over {
+		return fail(fmt.Sprintf("export: the resolved document is larger than %d bytes", maxDocument))
 	}
-	rep.done(args, out.String())
-	return out.String(), nil
+	if !ok || doc == "" {
+		return fail("export: " + errText)
+	}
+	rep.done(args, doc)
+	return doc, nil
 }
 
 // projectOf reads the top-level `name:` of a resolved compose document.

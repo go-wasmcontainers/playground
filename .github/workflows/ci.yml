@@ -138,6 +138,10 @@ jobs:
           - { target: FuzzScanTar, pkg: ./internal/mirror }
           # An imported compose file set is untrusted: names, sizes, YAML.
           - { target: FuzzComposeImport, pkg: ./internal/composefs }
+          # The aliases of an imported file, counted in bytes at every use.
+          - { target: FuzzCheckExpansion, pkg: ./internal/composefs }
+          # The import and export commands over a hostile file and project.
+          - { target: FuzzImportExportCompose, pkg: ./internal/session }
           # Typed lines and keys are parsed by the engine's cli/lineedit,
           # fuzzed there (FuzzEditor, FuzzSplitPartial).
     steps:

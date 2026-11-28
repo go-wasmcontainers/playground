@@ -1,0 +1,5 @@
+go test fuzz v1
+string("compose.yaml")
+string("name: demo\nservices:\n  web:\n    image: hello\n    command: [&x \"aaaa\", *x, *x]\n    environment:\n      A: \"${UNSET_VAR}\"\n")
+string("")
+string("demo")
