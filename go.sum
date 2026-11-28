@@ -217,10 +217,10 @@ github.com/go-volumes/safeio v0.0.0-20260831125406-d8f54b2890d4 h1:RKO58FmZvbvKh
 github.com/go-volumes/safeio v0.0.0-20260831125406-d8f54b2890d4/go.mod h1:QQdGwEUmPSdzD+OPq+ZcKso9ljssqgBXNk0/9z7moho=
 github.com/go-wasmcontainers/build v0.4.0 h1:g4aDR3CBe/vVPrBUfW1hRJHDqWAyA4EmaJvBSQN5qkI=
 github.com/go-wasmcontainers/build v0.4.0/go.mod h1:XPYM+KFCU/HImvOB8y+5Gccg0CG0cBnW2tjWjjAkUXM=
-github.com/go-wasmcontainers/compose v0.6.0 h1:p23ShWPYKGQXKdod8jiC0n83uENOK2/fxQG+32dTe7w=
-github.com/go-wasmcontainers/compose v0.6.0/go.mod h1:HBwoF9Y5jCX9KUYbyhl8ZCUv0S61y5fULl2CbV4dVdE=
-github.com/go-wasmcontainers/dashboard v0.14.0 h1:M3QlQJxsIt4cen3oeRd8CpDMDPcQyo+CWVfVkNxqM2Q=
-github.com/go-wasmcontainers/dashboard v0.14.0/go.mod h1:0YNWR2Otb9pKwIRzNr7oTM/j/32qS2JOea7rylL4U4E=
+github.com/go-wasmcontainers/compose v0.7.0 h1:56gfFBGOUVWtLJC6nvzq0mtaQkGClIqE6VaEJu3XRFs=
+github.com/go-wasmcontainers/compose v0.7.0/go.mod h1:owm+tGnDxiDmbNH97M8II5sKo/wygGHwRUGH2QWwihA=
+github.com/go-wasmcontainers/dashboard v0.15.0 h1:qiM2Ds/9TRS3luSolwPVyfmfMdYCBc0n6XbuwyarRj4=
+github.com/go-wasmcontainers/dashboard v0.15.0/go.mod h1:/MwSljSY9pRPlXfL1xXC4w6IplyO+q/RMUH/fEoyl7A=
 github.com/go-wasmcontainers/engine v0.52.0 h1:9F7sh7rMxgy+kPNvpBHQf+rysPCdGLNUNNqa40fVEd0=
 github.com/go-wasmcontainers/engine v0.52.0/go.mod h1:mylpeKQ+hSp7ZPHA4szTjsWHyEGLA/KAGHhxd9Iuy4Q=
 github.com/go-wasmcontainers/gpu v0.14.4 h1:4JNOSdTMolait9XX0Q3/qFxAadw4zBFiMuucZ6I3nSo=
@@ -243,8 +243,8 @@ github.com/go-widgets/shellterm v0.1.0 h1:4Ed+ikn5Lx+hTqAB+9rcESNiL0HHSFuA+Luu5n
 github.com/go-widgets/shellterm v0.1.0/go.mod h1:aKLBjoQo61JquEUzQm6C/LXwYlDfGXrKcDFgSKIsyQM=
 github.com/go-widgets/textinput v0.1.1 h1:3NZD5CJm5XYSWA3YzQ64tXC86gnEQ0UlNPL5qJeIUSs=
 github.com/go-widgets/textinput v0.1.1/go.mod h1:Y/k3PDtUEMQ/4psCVKdmUStNWa/EsVAMcCKG2lEtQ5c=
-github.com/go-widgets/toolkit v0.414.0 h1:yiedolRGWnLuMqXYpnf9OZ1xMYjrSvZFDKCI37XdI2c=
-github.com/go-widgets/toolkit v0.414.0/go.mod h1:Pckzf+rZ/3j196NtA6GatdfPEve3711ym/2JtQjLY8k=
+github.com/go-widgets/toolkit v0.415.0 h1:9sHiIgpErA/Xq+K+W5Azqn+XLu4ZllFxTQG9Xu4YW2o=
+github.com/go-widgets/toolkit v0.415.0/go.mod h1:Pckzf+rZ/3j196NtA6GatdfPEve3711ym/2JtQjLY8k=
 github.com/go-widgets/vcs v0.1.0 h1:1pZQygSsKBWZepAgsTdqh1bwHBjPwaLM4p7bAAONGnk=
 github.com/go-widgets/vcs v0.1.0/go.mod h1:c2SbtsVVLJUJAf/vOeMKkFWZRFyMAeDrY8rfyUyIevs=
 github.com/go-widgets/webcanvas v0.15.0 h1:gw2FqACZmCGf/vyL3084SETn11nFWQWm4tV8TgDFhUE=
@@ -411,8 +411,8 @@ github.com/yeqown/go-qrcode/v2 v2.2.5/go.mod h1:uHpt9CM0V1HeXLz+Wg5MN50/sI/fQhfk
 github.com/yeqown/reedsolomon v1.0.0 h1:x1h/Ej/uJnNu8jaX7GLHBWmZKCAWjEJTetkqaabr4B0=
 github.com/yeqown/reedsolomon v1.0.0/go.mod h1:P76zpcn2TCuL0ul1Fso373qHRc69LKwAw/Iy6g1WiiM=
 github.com/yuin/goldmark v1.4.13/go.mod h1:6yULJ656Px+3vBD8DxQVa3kxgyrAnzto9xy5taEt/CY=
-github.com/zclconf/go-cty v1.19.0 h1:IV8WdqYZc2c5rLX9bEoLNXKojBAp0MZPBHMIrCoa/s4=
-github.com/zclconf/go-cty v1.19.0/go.mod h1:12W89jGn3JCOIQi7infWr9m80rOkb5RNYJqXMZcN4c8=
+github.com/zclconf/go-cty v1.20.0 h1:V2Mh9pu2xWPATCY7US3LnGBNSq/AAZDsqQZmmOAV7DI=
+github.com/zclconf/go-cty v1.20.0/go.mod h1:12W89jGn3JCOIQi7infWr9m80rOkb5RNYJqXMZcN4c8=
 github.com/zclconf/go-cty-debug v0.0.0-20240509010212-0d6042c53940 h1:4r45xpDWB6ZMSMNJFMOjqrGHynW3DIBuR2H9j0ug+Mo=
 github.com/zclconf/go-cty-debug v0.0.0-20240509010212-0d6042c53940/go.mod h1:CmBdvvj3nqzfzJ6nTCIwDTPZ56aVGvDrmztiO5g3qrM=
 github.com/zitadel/logging v0.6.0 h1:t5Nnt//r+m2ZhhoTmoPX+c96pbMarqJvW1Vq6xFTank=
@@ -430,8 +430,8 @@ go.opentelemetry.io/otel/metric v1.45.0/go.mod h1:HAPbm1nd3p1PmFH7v2dR+6BjXxw+Lq
 go.opentelemetry.io/otel/trace v1.45.0 h1:l/mP6Uv7oNO7/TblbhpbgMidxhq1uO/rPsikOyVhxag=
 go.opentelemetry.io/otel/trace v1.45.0/go.mod h1:qoJJA2xNMnxRrdISU/kLtfUH2wNeQbiv+jhs/CxI8bc=
 go.yaml.in/yaml/v3 v3.0.4/go.mod h1:DhzuOOF2ATzADvBadXxruRBLzYTpT36CKvDb3+aBEFg=
-go.yaml.in/yaml/v3 v3.0.5 h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=
-go.yaml.in/yaml/v3 v3.0.5/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
+go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
+go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
 golang.org/x/crypto v0.0.0-20190308221718-c2843e01d9a2/go.mod h1:djNgcEr1/C05ACkg1iLfiJU5Ep61QUkGW8qpdssI0+w=
 golang.org/x/crypto v0.0.0-20210921155107-089bfa567519/go.mod h1:GvvjBRRGRdwPK5ydBHafDWAxML/pGHZbMvKqRZ5+Abc=
 golang.org/x/crypto v0.6.0/go.mod h1:OFC/31mSvZgRz0V1QTNCzfAI1aIRzbiufJtkMIlEp58=
