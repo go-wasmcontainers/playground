@@ -19,6 +19,22 @@ func wide(strBytes, uses int) string {
 	return b.String()
 }
 
+// check is CheckExpansion with a watchdog: a walk of the expansion instead of
+// its computation fails the test by assertion, it does not run to the suite's
+// timeout.
+func check(t *testing.T, files []File) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- CheckExpansion(files) }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("the expansion is being walked, not computed")
+		return nil
+	}
+}
+
 func TestCheckExpansion(t *testing.T) {
 	laughs := "a0: &a0 [lol, lol, lol, lol, lol, lol, lol, lol, lol]\n"
 	for i := 1; i <= 9; i++ {
@@ -40,7 +56,7 @@ func TestCheckExpansion(t *testing.T) {
 		{".env is no yaml", []File{{Name: ".env", Data: []byte("X=&a *a\n")}}, false},
 		{"summed over files", []File{{Name: "a.yaml", Data: []byte(wide(1<<20, 9))}, {Name: "b.yaml", Data: []byte(wide(1<<20, 9))}}, true},
 	} {
-		err := CheckExpansion(c.files)
+		err := check(t, c.files)
 		if (err != nil) != c.bad || (err != nil && !errors.Is(err, ErrExpansion)) {
 			t.Errorf("%s: err = %v, want refusal=%v", c.name, err, c.bad)
 		}
@@ -77,15 +93,8 @@ func TestCheckExpansionIsLinear(t *testing.T) {
 	for i := 1; i <= 40; i++ {
 		fmt.Fprintf(&b, "a%d: &a%d [*a%d, *a%d, *a%d, *a%d, *a%d, *a%d, *a%d, *a%d, *a%d]\n", i, i, i-1, i-1, i-1, i-1, i-1, i-1, i-1, i-1, i-1)
 	}
-	done := make(chan error, 1)
-	go func() { done <- CheckExpansion([]File{{Name: "c.yaml", Data: []byte(b.String())}}) }()
-	select {
-	case err := <-done:
-		if !errors.Is(err, ErrExpansion) {
-			t.Fatalf("err = %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the expansion is being walked, not computed")
+	if err := check(t, []File{{Name: "c.yaml", Data: []byte(b.String())}}); !errors.Is(err, ErrExpansion) {
+		t.Fatalf("err = %v", err)
 	}
 }
 
