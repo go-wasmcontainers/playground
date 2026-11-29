@@ -61,6 +61,7 @@ window.wctrAudio = (() => {
     if (!isInt(m.aheadFrames) || m.aheadFrames < 1 || m.aheadFrames > 8192) return null;
     if (typeof SharedArrayBuffer === "undefined" || !(m.ctl instanceof SharedArrayBuffer) || !(m.bank instanceof SharedArrayBuffer)) return null;
     if (m.ctl.byteLength !== CTL_BYTES || m.bank.byteLength !== BANK_BYTES) return null;
+    if (m.ctl.growable || m.bank.growable) return null; // the processor maps a fixed size: a buffer that can grow breaks that
     if (streams.size >= MAX_STREAMS) return null;
     return { id: m.stream, container: m.container, voices: true, rate: m.mixRate, ch: 2, cap: 0, ahead: m.aheadFrames, ctl: m.ctl, bank: m.bank };
   }
