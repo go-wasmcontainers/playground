@@ -105,7 +105,7 @@ require (
 	github.com/go-opentype/fonts v0.14.0 // indirect
 	github.com/go-opentype/opentype v0.20.0 // indirect
 	github.com/go-opentype/shape v0.7.0 // indirect
-	github.com/go-quake1/engine v0.56.0 // indirect
+	github.com/go-quake1/engine v0.57.0 // indirect
 	github.com/go-richdoc/richdoc v0.7.0 // indirect
 	github.com/go-simd/floats v0.42.0 // indirect
 	github.com/go-sql-driver/mysql v1.10.1 // indirect

@@ -27,10 +27,9 @@ import (
 // The bound is NOT widened for the Firefox run of main CI 46251540172 (1.092 at
 // 19.4 fps, nothing dropped, 0 underruns, 1.084 allowed): with the voice mixer
 // "offered" is the page worklet's Painted counter, which counts from the stream's
-// open, before the map loads, while the game's clock starts at its loop. That is
-// a defect of the game's report (go-quake1/engine, count from the loop's start),
-// not a tolerance to tune; until the playground carries that engine, the lane
-// can still flake there.
+// open, before the map loads, while the game's clock starts at its loop. That was
+// a defect of the game's report, not a tolerance to tune: go-quake1/engine
+// v0.57.0 counts it from the loop's start (MarkAudioStart), and go.mod pins it.
 func pacedRatioMax(seconds float64) float64 { return 1 + 0.06/seconds + 0.08 }
 
 // pacedAccountedMin: what the paced mixer offers plus drops, over the game's
@@ -326,10 +325,9 @@ func TestQuakeAudio(t *testing.T) {
 	// Paced: the clock's worth, plus the lead it mixes ahead over the run's length
 	// (the bound's 0.06 s: the lead actually measured on the paced stream, under the
 	// 0.1 s ceiling the mixer may run ahead by). With the voice mixer "offered" is
-	// the worklet's Painted counter. Once go.mod carries a go-quake1/engine with
-	// MarkAudioStart (engine#166) the engine counts it from the loop's start; the
-	// v0.56.0 pinned now counts from the stream's open, so a slow-loading map can
-	// read high (see pacedRatioMax).
+	// the worklet's Painted counter, which the engine (v0.57.0, MarkAudioStart)
+	// counts from the loop's start, not from the stream's open, so a slow-loading
+	// map does not read high (see pacedRatioMax).
 	gameFPS, dropped, stalls, withStalls, ok := stallsLine(out)
 	if !ok {
 		t.Fatalf("the game's audio line has no stall accounting (go-quake1/engine#133):\n%s", out)
