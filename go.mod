@@ -9,7 +9,7 @@ require (
 	github.com/go-wasmcontainers/compose v0.7.0
 	github.com/go-wasmcontainers/dashboard v0.15.0
 	github.com/go-wasmcontainers/engine v0.52.0
-	github.com/go-wasmcontainers/gpu v0.14.4
+	github.com/go-wasmcontainers/gpu v0.26.0
 	github.com/go-wasmcontainers/relay v0.4.0
 	github.com/go-widgets/mvvm v0.15.0
 	github.com/go-widgets/toolkit v0.415.0
@@ -105,7 +105,7 @@ require (
 	github.com/go-opentype/fonts v0.14.0 // indirect
 	github.com/go-opentype/opentype v0.20.0 // indirect
 	github.com/go-opentype/shape v0.7.0 // indirect
-	github.com/go-quake1/engine v0.35.0 // indirect
+	github.com/go-quake1/engine v0.56.0 // indirect
 	github.com/go-richdoc/richdoc v0.7.0 // indirect
 	github.com/go-simd/floats v0.42.0 // indirect
 	github.com/go-sql-driver/mysql v1.10.1 // indirect
