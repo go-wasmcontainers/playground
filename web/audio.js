@@ -43,7 +43,13 @@ window.wctrAudio = (() => {
 
   // validate reads an untrusted open message once and returns what it will use.
   const BANK_BYTES = 16 << 20; // audioring.MaxBankBytes
-  const CTL_MIN_BYTES = (16 + 2 * 128) * 4; // the header and the slots' snapshot
+  // The control buffer the wasmbox-voices processor maps is exactly
+  // (V_CMD + CMDS*4) words = audioring.VoicesSABBytes(): a smaller one makes the
+  // processor's constructor throw and leaves a silent node holding a stream slot,
+  // and the engine never sends another size. TestVoicesConstants (internal/site)
+  // reads these two literals and compares them with audioring's own.
+  const CTL_BYTES = 17472; // audioring.VoicesSABBytes()
+  const MIX_RATE = 11025; // audioring.MixRate: the worklet's fixed mix rate
 
   // validateVoices is validate for {kind:"voices"}: the mixer that runs in the
   // worklet (engine docs/audio-design.md section 10) has a control buffer and a
@@ -51,10 +57,10 @@ window.wctrAudio = (() => {
   function validateVoices(m) {
     if (!isInt(m.stream) || m.stream < 1 || streams.has(m.stream)) return null;
     if (typeof m.container !== "string" || m.container.length > 256) return null;
-    if (!isInt(m.mixRate) || m.mixRate < 8000 || m.mixRate > 48000) return null;
+    if (m.mixRate !== MIX_RATE) return null; // the worklet mixes at 11025 Hz whatever it is told
     if (!isInt(m.aheadFrames) || m.aheadFrames < 1 || m.aheadFrames > 8192) return null;
     if (typeof SharedArrayBuffer === "undefined" || !(m.ctl instanceof SharedArrayBuffer) || !(m.bank instanceof SharedArrayBuffer)) return null;
-    if (m.ctl.byteLength < CTL_MIN_BYTES || m.bank.byteLength !== BANK_BYTES) return null;
+    if (m.ctl.byteLength !== CTL_BYTES || m.bank.byteLength !== BANK_BYTES) return null;
     if (streams.size >= MAX_STREAMS) return null;
     return { id: m.stream, container: m.container, voices: true, rate: m.mixRate, ch: 2, cap: 0, ahead: m.aheadFrames, ctl: m.ctl, bank: m.bank };
   }
