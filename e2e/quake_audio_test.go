@@ -155,13 +155,21 @@ func TestPacedRatioBounds(t *testing.T) {
 	if max := pacedRatioMax(5); max < 1.0919 || max > 1.0921 {
 		t.Errorf("pacedRatioMax(5) = %.4f, want 1.092", max)
 	}
+	// At the Firefox span (300 frames at 19.4 fps, 15.46 s) the bound is about
+	// 1.084: the 1.092 of main CI run 46251540172 is over it and stays rejected.
 	for _, c := range []struct {
-		name   string
-		ratio  float64
-		accept bool
-	}{{"just under the bound", 1.091, true}, {"just over the bound", 1.094, false}} {
-		if got := pacedRatioOK(c.ratio, c.ratio, 5); got != c.accept {
-			t.Errorf("%s: %.3f over 5 s: accepted=%v, want %v", c.name, c.ratio, got, c.accept)
+		name    string
+		ratio   float64
+		seconds float64
+		accept  bool
+	}{
+		{"just under the bound, 5 s", 1.091, 5, true}, {"just over the bound, 5 s", 1.094, 5, false},
+		{"just under the bound, Firefox span", 1.083, 300 / 19.4, true},
+		{"just over the bound, Firefox span", 1.085, 300 / 19.4, false},
+		{"the Firefox CI reading", 1.092, 300 / 19.4, false},
+	} {
+		if got := pacedRatioOK(c.ratio, c.ratio, c.seconds); got != c.accept {
+			t.Errorf("%s: %.3f over %.2f s: accepted=%v, want %v", c.name, c.ratio, c.seconds, got, c.accept)
 		}
 	}
 	// The wrapped line, as the terminal printed it on CI (a break after "in 7 ").
@@ -315,10 +323,13 @@ func TestQuakeAudio(t *testing.T) {
 	if want := 512 * 300 / (s0 * 11025); before < want-0.05 || before > want+0.05 {
 		t.Errorf("the fixed chunk measured %.3f, 512 frames x %.1f frames a second predicts %.3f", before, 300/s0, want)
 	}
-	// Paced: the clock's worth, plus the lead it mixes ahead (0.1 s) over the run's
-	// length. With the voice mixer "offered" is the worklet's Painted counter, which
-	// the engine counts from the loop's start (go-quake1/engine, MarkAudioStart),
-	// not from the stream's open.
+	// Paced: the clock's worth, plus the lead it mixes ahead over the run's length
+	// (the bound's 0.06 s: the lead actually measured on the paced stream, under the
+	// 0.1 s ceiling the mixer may run ahead by). With the voice mixer "offered" is
+	// the worklet's Painted counter. Once go.mod carries a go-quake1/engine with
+	// MarkAudioStart (engine#166) the engine counts it from the loop's start; the
+	// v0.56.0 pinned now counts from the stream's open, so a slow-loading map can
+	// read high (see pacedRatioMax).
 	gameFPS, dropped, stalls, withStalls, ok := stallsLine(out)
 	if !ok {
 		t.Fatalf("the game's audio line has no stall accounting (go-quake1/engine#133):\n%s", out)
