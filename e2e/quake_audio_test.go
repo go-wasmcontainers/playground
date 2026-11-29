@@ -23,6 +23,13 @@ import (
 // so "ratio with them" is 1.00 whatever the machine, and it is that which is
 // asserted. The upper bound is the old defect: the fixed 512-frame chunk reads
 // 2.7 to 2.8 at 60 frames a second, far above 1.1.
+//
+// The bound is NOT widened for the Firefox run of main CI 46251540172 (1.092 at
+// 19.4 fps, nothing dropped, 0 underruns, 1.084 allowed): with the voice mixer
+// "offered" is the page worklet's Painted counter, which counts from the stream's
+// open, before the map loads, while the game's clock starts at its loop. That was
+// a defect of the game's report, not a tolerance to tune: go-quake1/engine
+// v0.57.0 counts it from the loop's start (MarkAudioStart), and go.mod pins it.
 func pacedRatioMax(seconds float64) float64 { return 1 + 0.06/seconds + 0.08 }
 
 // pacedAccountedMin: what the paced mixer offers plus drops, over the game's
@@ -140,6 +147,28 @@ func TestPacedRatioBounds(t *testing.T) {
 	} {
 		if got := pacedRatioOK(c.ratio, c.withStalls, 5); got != c.ok {
 			t.Errorf("%s: ratio %.3f (%.3f with the stalls): accepted=%v, want %v", c.name, c.ratio, c.withStalls, got, c.ok)
+		}
+	}
+	// The bound itself over 5 s is 1 + 0.012 + 0.08 = 1.092: just under it passes,
+	// just over it fails, so a change to the bound moves one of these.
+	if max := pacedRatioMax(5); max < 1.0919 || max > 1.0921 {
+		t.Errorf("pacedRatioMax(5) = %.4f, want 1.092", max)
+	}
+	// At the Firefox span (300 frames at 19.4 fps, 15.46 s) the bound is about
+	// 1.084: the 1.092 of main CI run 46251540172 is over it and stays rejected.
+	for _, c := range []struct {
+		name    string
+		ratio   float64
+		seconds float64
+		accept  bool
+	}{
+		{"just under the bound, 5 s", 1.091, 5, true}, {"just over the bound, 5 s", 1.094, 5, false},
+		{"just under the bound, Firefox span", 1.083, 300 / 19.4, true},
+		{"just over the bound, Firefox span", 1.085, 300 / 19.4, false},
+		{"the Firefox CI reading", 1.092, 300 / 19.4, false},
+	} {
+		if got := pacedRatioOK(c.ratio, c.ratio, c.seconds); got != c.accept {
+			t.Errorf("%s: %.3f over %.2f s: accepted=%v, want %v", c.name, c.ratio, c.seconds, got, c.accept)
 		}
 	}
 	// The wrapped line, as the terminal printed it on CI (a break after "in 7 ").
@@ -293,8 +322,12 @@ func TestQuakeAudio(t *testing.T) {
 	if want := 512 * 300 / (s0 * 11025); before < want-0.05 || before > want+0.05 {
 		t.Errorf("the fixed chunk measured %.3f, 512 frames x %.1f frames a second predicts %.3f", before, 300/s0, want)
 	}
-	// Paced: the clock's worth, plus the lead it prefills (0.05 s of mix) over
-	// the run's length.
+	// Paced: the clock's worth, plus the lead it mixes ahead over the run's length
+	// (the bound's 0.06 s: the lead actually measured on the paced stream, under the
+	// 0.1 s ceiling the mixer may run ahead by). With the voice mixer "offered" is
+	// the worklet's Painted counter, which the engine (v0.57.0, MarkAudioStart)
+	// counts from the loop's start, not from the stream's open, so a slow-loading
+	// map does not read high (see pacedRatioMax).
 	gameFPS, dropped, stalls, withStalls, ok := stallsLine(out)
 	if !ok {
 		t.Fatalf("the game's audio line has no stall accounting (go-quake1/engine#133):\n%s", out)

@@ -193,8 +193,8 @@ github.com/go-opentype/shape v0.7.0 h1:hXUkI4xdpkzq31ZYf/6zfkDAgRLZnTjI1q8DWLu5M
 github.com/go-opentype/shape v0.7.0/go.mod h1:n8pMQ/MH4Oscxwd9J0B7RiZ5gKlD0yagRQKYsAmJ9Rw=
 github.com/go-pkgx/bottle v0.62.1 h1:nRYT3D3rh7OO5BYMfsYUlCPyUqy1xHQVBtPvwycKdiI=
 github.com/go-pkgx/bottle v0.62.1/go.mod h1:9oPPTz08i7RVWFtMHXP2MTyp1GjuWAYRd4sV+EvQUdw=
-github.com/go-quake1/engine v0.56.0 h1:h13oolyZI+/9ad6K0J3vwVZ9DvYlUfwQSdN68nVJ0Lo=
-github.com/go-quake1/engine v0.56.0/go.mod h1:jMAwAFI2BHhKove4T54tFLOiqcpnXt/Cw0vt/vdaFTA=
+github.com/go-quake1/engine v0.57.0 h1:jtbSH4opcNAupIhWrlcAlHMq0G1vsmjJ+UPPUEnFIrg=
+github.com/go-quake1/engine v0.57.0/go.mod h1:jMAwAFI2BHhKove4T54tFLOiqcpnXt/Cw0vt/vdaFTA=
 github.com/go-richdoc/richdoc v0.7.0 h1:vhHypa0y26ulrOz6Aw1RIzeLjSMsFJyU1SzK5jd90lg=
 github.com/go-richdoc/richdoc v0.7.0/go.mod h1:RhxAcqwoUg1pnTYCiRdKILzOZwOmraO0dMJI4N6yY70=
 github.com/go-simd/floats v0.42.0 h1:DYzJXKO2nFJuixbUvcJVEmNluBQJi2mDLg4zEJkJSxU=
