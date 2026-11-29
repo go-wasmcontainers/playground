@@ -29,10 +29,15 @@ const (
 
 // openVoices posts one open message from the page and returns how many streams
 // the page holds afterwards (validation is synchronous: a refusal leaves none).
-func (a audioTab) openVoices(stream, ctlBytes, mixRate int, play bool) int {
+//
+// growCtl and growBank make that buffer a growable SharedArrayBuffer of the right
+// byteLength: the size check alone passes it, and a buffer that can grow breaks
+// the processor's fixed-size mapping.
+func (a audioTab) openVoices(stream, ctlBytes, mixRate int, play, growCtl, growBank bool) int {
 	a.t.Helper()
 	v := a.eval(fmt.Sprintf(`() => {
-	  const ctl = new SharedArrayBuffer(%d), bank = new SharedArrayBuffer(16 << 20);
+	  const sab = (n, grow) => grow ? new SharedArrayBuffer(n, { maxByteLength: n * 2 }) : new SharedArrayBuffer(n);
+	  const ctl = sab(%d, %v), bank = sab(16 << 20, %v);
 	  if (%v && ctl.byteLength >= 272 * 4 + 16) {
 	    const t = new Int32Array(bank), s = new Int16Array(bank), n = 4096, off = 32768;
 	    for (let i = 0; i < n; i++) s[(off >> 1) + i] = Math.round(8000 * Math.sin(2 * Math.PI * 440 * i / 11025));
@@ -43,7 +48,7 @@ func (a audioTab) openVoices(stream, ctlBytes, mixRate int, play bool) int {
 	  }
 	  window.wctrAudio.onEngine({ op: "open", kind: "voices", stream: %d, container: "synth", mixRate: %d, aheadFrames: 1103, ctl, bank });
 	  return window.__wctrAudio.stats().length;
-	}`, ctlBytes, play, stream, mixRate))
+	}`, ctlBytes, growCtl, growBank, play, stream, mixRate))
 	return int(num(v))
 }
 
@@ -66,17 +71,21 @@ func TestVoicesValidationAndMute(t *testing.T) {
 	for _, c := range []struct {
 		what         string
 		ctl, mixRate int
+		growCtl      bool
+		growBank     bool
 	}{
-		{"the header-and-snapshot size (1088 bytes)", 1088, voicesMixRate},
-		{"one word under the ring (17468 bytes)", voicesCtlBytes - 4, voicesMixRate},
-		{"one word over the ring (17476 bytes)", voicesCtlBytes + 4, voicesMixRate},
-		{"a rate the worklet does not mix at (22050 Hz)", voicesCtlBytes, 22050},
+		{"the header-and-snapshot size (1088 bytes)", 1088, voicesMixRate, false, false},
+		{"one word under the ring (17468 bytes)", voicesCtlBytes - 4, voicesMixRate, false, false},
+		{"one word over the ring (17476 bytes)", voicesCtlBytes + 4, voicesMixRate, false, false},
+		{"a rate the worklet does not mix at (22050 Hz)", voicesCtlBytes, 22050, false, false},
+		{"a growable control buffer of the exact size", voicesCtlBytes, voicesMixRate, true, false},
+		{"a growable bank of the exact size", voicesCtlBytes, voicesMixRate, false, true},
 	} {
-		if n := a.openVoices(1, c.ctl, c.mixRate, false); n != 0 {
+		if n := a.openVoices(1, c.ctl, c.mixRate, false, c.growCtl, c.growBank); n != 0 {
 			t.Errorf("%s: the page took the stream (%d held), want a refusal", c.what, n)
 		}
 	}
-	if n := a.openVoices(1, voicesCtlBytes, voicesMixRate, true); n != 1 {
+	if n := a.openVoices(1, voicesCtlBytes, voicesMixRate, true, false, false); n != 1 {
 		t.Fatalf("the exact control buffer at 11025 Hz: %d streams held, want 1", n)
 	}
 	a.click()

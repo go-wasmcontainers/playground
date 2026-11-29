@@ -4,6 +4,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/wasmdesk/wasmbox/audioring"
@@ -41,6 +42,40 @@ func TestVoicesConstants(t *testing.T) {
 		}
 		if got != c.want {
 			t.Errorf("web/audio.js %s = %d, audioring says %d", c.name, got, c.want)
+		}
+	}
+}
+
+// TestValidateVoicesUsesTheConstants ties the USE of the constants, not only
+// their declaration: a check turned back into `<`, or into a bare literal, leaves
+// TestVoicesConstants green and lets a larger (or smaller-than-mapped) buffer or
+// another rate through. validateVoices must compare each with the strict !== and
+// refuse a growable buffer.
+func TestValidateVoicesUsesTheConstants(t *testing.T) {
+	src, err := os.ReadFile("../../web/audio.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?s)function validateVoices\(m\) \{(.*?)\n  \}\n`).FindSubmatch(src)
+	if m == nil {
+		t.Fatal("web/audio.js has no validateVoices to read")
+	}
+	body := string(m[1])
+	for _, want := range []string{
+		`m.ctl.byteLength !== CTL_BYTES`,
+		`m.bank.byteLength !== BANK_BYTES`,
+		`m.mixRate !== MIX_RATE`,
+		`m.ctl.growable || m.bank.growable`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("validateVoices does not contain %q", want)
+		}
+	}
+	// Each comparison must refuse (return null) on the same line.
+	for _, want := range []string{`CTL_BYTES`, `BANK_BYTES`, `MIX_RATE`, `growable`} {
+		re := regexp.MustCompile(`(?m)^.*` + want + `.*return null;`)
+		if !re.MatchString(body) {
+			t.Errorf("no line of validateVoices refuses on %s", want)
 		}
 	}
 }
