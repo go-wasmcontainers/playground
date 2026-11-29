@@ -24,6 +24,7 @@ import (
 	"github.com/go-wasmcontainers/engine/cli"
 	"github.com/go-wasmcontainers/engine/cli/lineedit"
 
+	"github.com/go-wasmcontainers/playground/internal/composefs"
 	"github.com/go-wasmcontainers/playground/internal/termfilter"
 )
 
@@ -63,7 +64,9 @@ func (s *Session) CLIOptions() cli.Options {
 		// wctr build and wctr compose, as cmd/wctr wires them.
 		Extra: []func(cli.Engine) *cobra.Command{
 			func(e cli.Engine) *cobra.Command { return buildcli.ForEngine(e) },
-			func(e cli.Engine) *cobra.Command { return composecli.Command(composecli.Options{Client: e.Client}) },
+			func(e cli.Engine) *cobra.Command {
+				return composecli.Command(composecli.Options{Client: e.Client, FS: s.ComposeFiles()})
+			},
 		},
 		PullCandidates: func(context.Context) []cobra.Completion {
 			var out []cobra.Completion
@@ -112,6 +115,18 @@ type Session struct {
 	// Models is the browser's model cache (nil: the `models` command says
 	// there is none).
 	Models ModelCache
+
+	composeOnce  sync.Once
+	composeFiles *composefs.Store
+	imp          importedProject
+}
+
+// ComposeFiles is the directory `wctr compose` reads: in memory, empty until
+// something imports into it. A page has no working directory, so compose's
+// native loader (os.OpenRoot) cannot run there.
+func (s *Session) ComposeFiles() *composefs.Store {
+	s.composeOnce.Do(func() { s.composeFiles = &composefs.Store{} })
+	return s.composeFiles
 }
 
 // Model is one row of `models`: a pinned registry model, or a cached file the
@@ -227,25 +242,31 @@ func (s *Session) RunIO(ctx context.Context, line string, in io.Reader, out io.W
 	case "models":
 		return Result{Code: s.models(w, words[1:])}
 	case "wctr":
-		cmd := cli.RootCmd(s.CLIOptions())
-		// As cmd/wctr: the root's flags are read before the subcommand,
-		// so each subcommand keeps its own short flags (compose's -f is
-		// --file, logs' -f is --follow).
-		cmd.TraverseChildren = true
-		cmd.SetIn(in)
-		cmd.SetOut(w)
-		cmd.SetErr(w)
-		cmd.SetArgs(words[1:])
-		if err := cmd.ExecuteContext(ctx); err != nil {
-			return Result{Code: cli.Report(w, err)}
-		}
-		return Result{}
+		return s.wctr(ctx, words[1:], in, w, w)
 	case "docker", "podman", "nerdctl":
 		fmt.Fprintf(w, "%s: command not found; this playground's container command is wctr (try: wctr run --rm hello)\n", words[0])
 		return Result{Code: 127}
 	}
 	fmt.Fprintf(w, "%s: command not found (type help)\n", words[0])
 	return Result{Code: 127}
+}
+
+// wctr runs the wctr CLI with its arguments, standard output to out and
+// standard error to errw (RunIO gives both the same writer).
+func (s *Session) wctr(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) Result {
+	cmd := cli.RootCmd(s.CLIOptions())
+	// As cmd/wctr: the root's flags are read before the subcommand,
+	// so each subcommand keeps its own short flags (compose's -f is
+	// --file, logs' -f is --follow).
+	cmd.TraverseChildren = true
+	cmd.SetIn(in)
+	cmd.SetOut(out)
+	cmd.SetErr(errw)
+	cmd.SetArgs(args)
+	if err := cmd.ExecuteContext(ctx); err != nil {
+		return Result{Code: cli.Report(errw, err)}
+	}
+	return Result{}
 }
 
 func (s *Session) help(w io.Writer) {

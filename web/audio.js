@@ -19,10 +19,11 @@
 // the engine discards what the guest writes: sound made before the click is
 // never played late.
 //
-// Volume and mute live at two levels: one pair per container (the dashboard's
-// pane calls setContainer(container, volume, muted); no controls of their own
-// here) and the page-wide mute (the Sound strip's button). They are gain
-// nodes, so a guest cannot undo them. window.__wctrAudio is the test hook.
+// Volume and mute live at two levels: one pair per container (set by the
+// dashboard's Topology view and Surfaces panes through setContainer) and one
+// page-wide mute (the Sound strip's button, and the dashboard's Mute all).
+// They are gain nodes, so a guest cannot undo them. The Sound strip keeps only
+// the global mute and the unlock. window.__wctrAudio is the test hook.
 "use strict";
 window.wctrAudio = (() => {
   const MAX_STREAMS = 8; // per page, as the engine's module
@@ -72,8 +73,16 @@ window.wctrAudio = (() => {
     return { id: m.stream, container: m.container, rate, ch, cap, sab };
   }
 
+  // The unlock button is offered while the context is not running (a browser
+  // lets sound start only after a gesture).
+  function updateUnlock() {
+    const u = document.getElementById("soundunlock");
+    if (u) u.hidden = !!ctx && ctx.state === "running";
+  }
+
   function setState() {
     state.context = ctx ? ctx.state : "none";
+    updateUnlock();
   }
 
   // The unlock: a user gesture is what lets a context leave "suspended".
@@ -140,9 +149,26 @@ window.wctrAudio = (() => {
     g.id = "soundmute";
     g.setAttribute("aria-pressed", "false");
     g.textContent = "mute all";
-    g.addEventListener("click", () => setGlobalMute(!globalMuted));
+    // One state: the dashboard's Sound.All is the page-wide mute, so the strip
+    // asks it (which calls setGlobalMute back). Without the dashboard, the strip
+    // is the only control and acts on the page itself.
+    g.addEventListener("click", () => {
+      const f = window.__wctrSoundAll;
+      if (typeof f === "function") {
+        try { f(!globalMuted); return; } catch (e) { /* fall back to the page */ }
+      }
+      setGlobalMute(!globalMuted);
+    });
     head.append(g);
+    const u = document.createElement("button");
+    u.type = "button";
+    u.id = "soundunlock";
+    u.textContent = "unlock";
+    u.setAttribute("aria-label", "unlock sound");
+    u.addEventListener("click", onGesture);
+    head.append(u);
     bar.append(head);
+    updateUnlock();
     document.body.append(bar);
     return bar;
   }
@@ -157,22 +183,64 @@ window.wctrAudio = (() => {
     }
   }
 
-  function apply(row) {
-    row.gain.gain.value = row.muted ? 0 : row.volume;
+  // The most preferences kept: the dashboard's vm.MaxSoundKeys.
+  const MAX_PREFS = 256;
+
+  // remember keeps a container's level across its runs. A default level (full
+  // volume, not muted) is not kept, so a slot the dashboard frees by resetting
+  // a container is a slot here too.
+  function remember(name, volume, muted) {
+    if (volume === 1 && !muted) prefs.delete(name);
+    else prefs.set(name, { volume, muted });
   }
 
-  // A container's gain node. Its volume and mute are set by the dashboard's
-  // pane (setContainer); the level is remembered by container, so a pane that
-  // sets it before the stream opens, or a container that is run again, keeps it.
+  function apply(row) {
+    row.gain.gain.value = row.muted ? 0 : row.volume;
+    remember(row.name, row.volume, row.muted);
+  }
+
+  // The dashboard's Topology view and Surfaces panes own the per-container
+  // controls: this page keeps the gain nodes, and tells the dashboard which
+  // containers have a stream (window.__wctrSoundActive, set by the dashboard).
+  function reportActive() {
+    const f = window.__wctrSoundActive;
+    if (typeof f === "function") {
+      try { f(Array.from(rows.keys())); } catch (e) { /* a page without the dashboard */ }
+    }
+  }
+
+  // setContainer is the dashboard's control of one container's gain: volume
+  // 0..1, muted. It applies to a container with no stream yet (its next run).
+  function setContainer(name, volume, muted) {
+    if (typeof name !== "string" || name.length === 0 || name.length > 256) return false;
+    if (typeof volume !== "number" || !Number.isFinite(volume)) return false;
+    const v = Math.min(1, Math.max(0, volume));
+    const m = !!muted;
+    const row = rows.get(name);
+    // Refused when it would need a slot no run frees (the dashboard reports it,
+    // so a mute that does not take is never shown as muted).
+    if ((v !== 1 || m) && !prefs.has(name) && prefs.size >= MAX_PREFS) return false;
+    if (row) {
+      row.volume = v;
+      row.muted = m;
+      apply(row);
+    } else {
+      remember(name, v, m);
+    }
+    return true;
+  }
+
+  // A container's gain node; its level is remembered by container (prefs).
   function rowFor(name) {
     let row = rows.get(name);
     if (row) return row;
     const p = prefs.get(name) || { volume: 1, muted: false };
     row = { name, volume: p.volume, muted: p.muted, ids: new Set(), gain: ctx.createGain() };
     row.gain.connect(pageGain);
+    ensureBar();
     rows.set(name, row);
     apply(row);
-    ensureBar();
+    reportActive();
     return row;
   }
 
@@ -183,20 +251,7 @@ window.wctrAudio = (() => {
       bar.remove();
       bar = null;
     }
-  }
-
-  // setContainer is the dashboard pane's entry point (dashboard host
-  // ConnectSurfaces): volume 0..1 and mute for the sound of one container.
-  function setContainer(name, volume, muted) {
-    if (typeof name !== "string" || typeof volume !== "number" || !Number.isFinite(volume)) return;
-    const p = { volume: Math.min(1, Math.max(0, volume)), muted: !!muted };
-    prefs.set(name, p);
-    const row = rows.get(name);
-    if (row) {
-      row.volume = p.volume;
-      row.muted = p.muted;
-      apply(row);
-    }
+    reportActive();
   }
 
   // ---- streams ----
@@ -322,5 +377,5 @@ window.wctrAudio = (() => {
     },
   };
 
-  return { onEngine, state, setGlobalMute, setContainer };
+  return { onEngine, state, setGlobalMute, setContainer, reportActive };
 })();
