@@ -181,9 +181,11 @@ picture 0 of the MNIST test set by Y. LeCun, C. Cortes and C. J. C. Burges
   the colour up. Click the pane, then WASD or the arrows move, Space jumps,
   1-8 select a weapon, Esc opens the menu. **Sound is opt-in, like the
   GPU: `wctr run --rm --gpu --audio -m 512m quake`** (the `tone` image above
-  explains the unlock click). The game writes its mix through `wctr_audio_out`,
-  paced like tyrquake's `S_Update`; without `--audio` it prints `sound off:
-  denied` and plays silent. The mouse comes through the surface
+  explains the unlock click). Since v0.12.0 the game sends its voices through
+  `wctr_audio_out` and the page mixes them (go-quake1/engine v0.56.0's voices
+  mixer, paced like tyrquake's `S_Update`), so the container's **mute and
+  volume in the Sound panel apply to Quake** like to `tone`; without `--audio`
+  it prints `sound off: denied` and plays silent. The mouse comes through the surface
   extension of go-wasmcontainers/gpu v0.14.0 (relative motion, buttons and the
   pointer lock) and the dashboard v0.11.0 pane. The game data is [go-quake1/freepak](https://github.com/go-quake1/freepak)
   v0.2.0, pinned by size and sha256 at build time (the build refuses other
