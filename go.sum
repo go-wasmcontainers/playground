@@ -193,8 +193,8 @@ github.com/go-opentype/shape v0.7.0 h1:hXUkI4xdpkzq31ZYf/6zfkDAgRLZnTjI1q8DWLu5M
 github.com/go-opentype/shape v0.7.0/go.mod h1:n8pMQ/MH4Oscxwd9J0B7RiZ5gKlD0yagRQKYsAmJ9Rw=
 github.com/go-pkgx/bottle v0.62.1 h1:nRYT3D3rh7OO5BYMfsYUlCPyUqy1xHQVBtPvwycKdiI=
 github.com/go-pkgx/bottle v0.62.1/go.mod h1:9oPPTz08i7RVWFtMHXP2MTyp1GjuWAYRd4sV+EvQUdw=
-github.com/go-quake1/engine v0.35.0 h1:Jo5kbRgu2PBeQtElbj6TvwkijfXFwpI9VefQh9U/BX0=
-github.com/go-quake1/engine v0.35.0/go.mod h1:FcMd7pWW7qai1Gu6ZYEb77M2tIqmkPzL0nymITFhFx4=
+github.com/go-quake1/engine v0.56.0 h1:h13oolyZI+/9ad6K0J3vwVZ9DvYlUfwQSdN68nVJ0Lo=
+github.com/go-quake1/engine v0.56.0/go.mod h1:jMAwAFI2BHhKove4T54tFLOiqcpnXt/Cw0vt/vdaFTA=
 github.com/go-richdoc/richdoc v0.7.0 h1:vhHypa0y26ulrOz6Aw1RIzeLjSMsFJyU1SzK5jd90lg=
 github.com/go-richdoc/richdoc v0.7.0/go.mod h1:RhxAcqwoUg1pnTYCiRdKILzOZwOmraO0dMJI4N6yY70=
 github.com/go-simd/floats v0.42.0 h1:DYzJXKO2nFJuixbUvcJVEmNluBQJi2mDLg4zEJkJSxU=
@@ -223,8 +223,8 @@ github.com/go-wasmcontainers/dashboard v0.15.0 h1:qiM2Ds/9TRS3luSolwPVyfmfMdYCBc
 github.com/go-wasmcontainers/dashboard v0.15.0/go.mod h1:/MwSljSY9pRPlXfL1xXC4w6IplyO+q/RMUH/fEoyl7A=
 github.com/go-wasmcontainers/engine v0.52.0 h1:9F7sh7rMxgy+kPNvpBHQf+rysPCdGLNUNNqa40fVEd0=
 github.com/go-wasmcontainers/engine v0.52.0/go.mod h1:mylpeKQ+hSp7ZPHA4szTjsWHyEGLA/KAGHhxd9Iuy4Q=
-github.com/go-wasmcontainers/gpu v0.14.4 h1:4JNOSdTMolait9XX0Q3/qFxAadw4zBFiMuucZ6I3nSo=
-github.com/go-wasmcontainers/gpu v0.14.4/go.mod h1:Jzc6WAd1d2/luQ78fNuZCMBSwi85h1Y3c9SGeg/1m5c=
+github.com/go-wasmcontainers/gpu v0.26.0 h1:a7X+JI9AqPQEMR2De3qh5hI/Y/CCrHVPtdMC6m75KdA=
+github.com/go-wasmcontainers/gpu v0.26.0/go.mod h1:Jzc6WAd1d2/luQ78fNuZCMBSwi85h1Y3c9SGeg/1m5c=
 github.com/go-wasmcontainers/llm v0.5.1 h1:1ZiAkXeNeeGpV//OOQHvhQyDZKJHa5dBXMJCeYpALlI=
 github.com/go-wasmcontainers/llm v0.5.1/go.mod h1:zh/jb7OxlfAVm2KqYQ+r6Q2RqqzIKfjqdOHlRwUNgCk=
 github.com/go-wasmcontainers/relay v0.4.0 h1:yyBKo17UwTgBZINa3AgvuEroRLxn4qhwU2rtejx85Sk=
