@@ -24,35 +24,22 @@ import (
 // asserted. The upper bound is the old defect: the fixed 512-frame chunk reads
 // 2.7 to 2.8 at 60 frames a second, far above 1.1.
 //
-// The upper bound is 1 + 0.08 + slack/seconds, and the slack is what the
-// measurement cannot resolve, in SECONDS, so a slower game (a longer span for the
-// same 300 frames) dilutes it and a fast one keeps it tight:
-//   - mixAhead, 0.1 s: the mixer paints that far ahead of the game's clock, so
-//     the mix offered at the end of the span is up to that much more than the
-//     game's time;
-//   - 3 frame periods (3/fps): the first tic has no dt, the tic in flight when
-//     the summary is taken has been paid for but not counted, and the span is
-//     whole tics, so each end of it is only known to one period.
-//
-// The old fixed 0.06 s was one number for every runner: Firefox on the macOS
-// WebGPU runner played at 19.4 frames a second (period 51.5 ms, 15.5 s span), the
-// mixer offered 1.092 of the game's time with 0 dropped and 0 underruns, and the
-// bound read 1.084 (0.06 s over 15.5 s plus 0.08). The new slack there is
-// 0.1 + 3/19.4 = 0.255 s, bound 1.0965; at 60 frames a second over 5 s it is
-// 0.15 s, bound 1.110. A real stall still fails: it either leaves the mix
-// undropped (over the bound) or unaccounted (under pacedAccountedMin).
-func pacedRatioMax(seconds, fps float64) float64 {
-	const mixAhead = 0.1
-	return 1 + 0.08 + (mixAhead+3/fps)/seconds
-}
+// The bound is NOT widened for the Firefox run of main CI 46251540172 (1.092 at
+// 19.4 fps, nothing dropped, 0 underruns, 1.084 allowed): with the voice mixer
+// "offered" is the page worklet's Painted counter, which counts from the stream's
+// open, before the map loads, while the game's clock starts at its loop. That is
+// a defect of the game's report (go-quake1/engine, count from the loop's start),
+// not a tolerance to tune; until the playground carries that engine, the lane
+// can still flake there.
+func pacedRatioMax(seconds float64) float64 { return 1 + 0.06/seconds + 0.08 }
 
 // pacedAccountedMin: what the paced mixer offers plus drops, over the game's
 // time. Under it the mixer under-produced; the 3 % are the run's first tic (it
 // has no dt) and the rounding.
 const pacedAccountedMin = 0.97
 
-func pacedRatioOK(ratio, withStalls, seconds, fps float64) bool {
-	return withStalls >= pacedAccountedMin && withStalls <= pacedRatioMax(seconds, fps) && ratio <= pacedRatioMax(seconds, fps)
+func pacedRatioOK(ratio, withStalls, seconds float64) bool {
+	return withStalls >= pacedAccountedMin && withStalls <= pacedRatioMax(seconds) && ratio <= pacedRatioMax(seconds)
 }
 
 // stallsLine reads what the game says about its stalls after the ratio. The
@@ -159,27 +146,22 @@ func TestPacedRatioBounds(t *testing.T) {
 		{"slow runner, stalls dropped 0.116", 0.884, 1.0, true},
 		{"under-producing mixer", 0.55, 0.55, false}, {"nothing", 0, 0, false},
 	} {
-		if got := pacedRatioOK(c.ratio, c.withStalls, 5, 60); got != c.ok {
+		if got := pacedRatioOK(c.ratio, c.withStalls, 5); got != c.ok {
 			t.Errorf("%s: ratio %.3f (%.3f with the stalls): accepted=%v, want %v", c.name, c.ratio, c.withStalls, got, c.ok)
 		}
 	}
-	// Firefox on the macOS WebGPU runner (main CI run 46251540172): 19.4 frames a
-	// second over 15.46 s, 1.092 with nothing dropped, accepted; a mixer 5 % over
-	// that, or one that over-produces on a fast machine, is not.
+	// The bound itself over 5 s is 1 + 0.012 + 0.08 = 1.092: just under it passes,
+	// just over it fails, so a change to the bound moves one of these.
+	if max := pacedRatioMax(5); max < 1.0919 || max > 1.0921 {
+		t.Errorf("pacedRatioMax(5) = %.4f, want 1.092", max)
+	}
 	for _, c := range []struct {
-		name         string
-		with, secs   float64
-		fps          float64
-		wantAccepted bool
-	}{
-		{"slow Firefox runner", 1.092, 300 / 19.4, 19.4, true},
-		{"slow runner, 5 % more", 1.15, 300 / 19.4, 19.4, false},
-		{"slow runner, 1.5 s short", 0.88, 300 / 19.4, 19.4, false},
-		{"fast machine, 1.092", 1.092, 5, 60, true},
-		{"fast machine, 1.12", 1.12, 5, 60, false},
-	} {
-		if got := pacedRatioOK(c.with, c.with, c.secs, c.fps); got != c.wantAccepted {
-			t.Errorf("%s: %.3f over %.2f s at %.1f fps: accepted=%v, want %v", c.name, c.with, c.secs, c.fps, got, c.wantAccepted)
+		name   string
+		ratio  float64
+		accept bool
+	}{{"just under the bound", 1.091, true}, {"just over the bound", 1.094, false}} {
+		if got := pacedRatioOK(c.ratio, c.ratio, 5); got != c.accept {
+			t.Errorf("%s: %.3f over 5 s: accepted=%v, want %v", c.name, c.ratio, got, c.accept)
 		}
 	}
 	// The wrapped line, as the terminal printed it on CI (a break after "in 7 ").
@@ -333,8 +315,10 @@ func TestQuakeAudio(t *testing.T) {
 	if want := 512 * 300 / (s0 * 11025); before < want-0.05 || before > want+0.05 {
 		t.Errorf("the fixed chunk measured %.3f, 512 frames x %.1f frames a second predicts %.3f", before, 300/s0, want)
 	}
-	// Paced: the clock's worth, plus the lead it prefills (0.05 s of mix) over
-	// the run's length.
+	// Paced: the clock's worth, plus the lead it mixes ahead (0.1 s) over the run's
+	// length. With the voice mixer "offered" is the worklet's Painted counter, which
+	// the engine counts from the loop's start (go-quake1/engine, MarkAudioStart),
+	// not from the stream's open.
 	gameFPS, dropped, stalls, withStalls, ok := stallsLine(out)
 	if !ok {
 		t.Fatalf("the game's audio line has no stall accounting (go-quake1/engine#133):\n%s", out)
@@ -349,9 +333,9 @@ func TestQuakeAudio(t *testing.T) {
 	if m := regexp.MustCompile(`phases over \d+ frames: [^$]*?gpu-max-ms=[0-9.]+`).FindString(strings.NewReplacer("\r", "", "\n", "").Replace(out)); m != "" {
 		t.Log(m) // the per-phase means of the whole run, beside the slow tics
 	}
-	if !pacedRatioOK(after, withStalls, s1, gameFPS) {
+	if !pacedRatioOK(after, withStalls, s1) {
 		t.Errorf("paced mixer: ratio %.3f, with the %d frames its %d stalled tics dropped %.3f, want %.2f to %.3f: it under-produced or over-produced, which a slow game does not explain",
-			after, dropped, stalls, withStalls, pacedAccountedMin, pacedRatioMax(s1, gameFPS))
+			after, dropped, stalls, withStalls, pacedAccountedMin, pacedRatioMax(s1))
 	}
 	if before > 1.3 && after >= before {
 		t.Errorf("pacing did not lower the ratio: %.3f against %.3f", after, before)
