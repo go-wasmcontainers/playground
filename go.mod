@@ -7,13 +7,13 @@ require (
 	github.com/go-pkgx/bottle v0.62.1
 	github.com/go-wasmcontainers/build v0.4.0
 	github.com/go-wasmcontainers/compose v0.7.0
-	github.com/go-wasmcontainers/dashboard v0.15.0
+	github.com/go-wasmcontainers/dashboard v0.15.1
 	github.com/go-wasmcontainers/engine v0.52.0
 	github.com/go-wasmcontainers/gpu v0.26.0
 	github.com/go-wasmcontainers/relay v0.4.0
 	github.com/go-widgets/mvvm v0.15.0
-	github.com/go-widgets/toolkit v0.415.0
-	github.com/go-widgets/webcanvas v0.15.0
+	github.com/go-widgets/toolkit v0.419.0
+	github.com/go-widgets/webcanvas v0.17.1
 	github.com/klauspost/compress v1.20.4
 	github.com/mxschmitt/playwright-go v0.6401.0
 	github.com/spf13/cobra v1.10.2
@@ -107,6 +107,7 @@ require (
 	github.com/go-opentype/shape v0.7.0 // indirect
 	github.com/go-quake1/engine v0.57.0 // indirect
 	github.com/go-richdoc/richdoc v0.7.0 // indirect
+	github.com/go-simd/boxfilter v0.2.0 // indirect
 	github.com/go-simd/floats v0.42.0 // indirect
 	github.com/go-sql-driver/mysql v1.10.1 // indirect
 	github.com/go-stack/stack v1.8.1 // indirect
@@ -119,8 +120,8 @@ require (
 	github.com/go-widgets/android v0.16.0 // indirect
 	github.com/go-widgets/lineedit v0.1.1 // indirect
 	github.com/go-widgets/mvvmtk v0.15.0 // indirect
-	github.com/go-widgets/painter v0.19.0 // indirect
-	github.com/go-widgets/shellterm v0.1.0 // indirect
+	github.com/go-widgets/painter v0.22.0 // indirect
+	github.com/go-widgets/shellterm v0.1.2 // indirect
 	github.com/go-widgets/textinput v0.1.1 // indirect
 	github.com/go-widgets/vcs v0.1.0 // indirect
 	github.com/go-widgets/window v0.89.1 // indirect
