@@ -221,8 +221,8 @@ github.com/go-wasmcontainers/build v0.4.0 h1:g4aDR3CBe/vVPrBUfW1hRJHDqWAyA4EmaJv
 github.com/go-wasmcontainers/build v0.4.0/go.mod h1:XPYM+KFCU/HImvOB8y+5Gccg0CG0cBnW2tjWjjAkUXM=
 github.com/go-wasmcontainers/compose v0.7.0 h1:56gfFBGOUVWtLJC6nvzq0mtaQkGClIqE6VaEJu3XRFs=
 github.com/go-wasmcontainers/compose v0.7.0/go.mod h1:owm+tGnDxiDmbNH97M8II5sKo/wygGHwRUGH2QWwihA=
-github.com/go-wasmcontainers/dashboard v0.15.1 h1:pn0HNRH/b4W5j/20EBXBgNi3ujGnzF531wya01WCUwM=
-github.com/go-wasmcontainers/dashboard v0.15.1/go.mod h1:Ur511miQAqE3x4QVwse2KxPUvQU92A243jqBD9Fc/8g=
+github.com/go-wasmcontainers/dashboard v0.15.2 h1:c3C24CwV9TJEX8+DQ6Z8hFK/PAp4BPVnH/FFOluZmew=
+github.com/go-wasmcontainers/dashboard v0.15.2/go.mod h1:C1IfSkJ62k8Ft7Tnm6jsKy1qABoRLhby3y0EI30We5Q=
 github.com/go-wasmcontainers/engine v0.52.0 h1:9F7sh7rMxgy+kPNvpBHQf+rysPCdGLNUNNqa40fVEd0=
 github.com/go-wasmcontainers/engine v0.52.0/go.mod h1:mylpeKQ+hSp7ZPHA4szTjsWHyEGLA/KAGHhxd9Iuy4Q=
 github.com/go-wasmcontainers/gpu v0.26.0 h1:a7X+JI9AqPQEMR2De3qh5hI/Y/CCrHVPtdMC6m75KdA=
@@ -245,8 +245,8 @@ github.com/go-widgets/shellterm v0.1.2 h1:7MtnuHtWkp4v9FF471PyyCjoLUoZgY6CT9g1Gf
 github.com/go-widgets/shellterm v0.1.2/go.mod h1:aKLBjoQo61JquEUzQm6C/LXwYlDfGXrKcDFgSKIsyQM=
 github.com/go-widgets/textinput v0.1.1 h1:3NZD5CJm5XYSWA3YzQ64tXC86gnEQ0UlNPL5qJeIUSs=
 github.com/go-widgets/textinput v0.1.1/go.mod h1:Y/k3PDtUEMQ/4psCVKdmUStNWa/EsVAMcCKG2lEtQ5c=
-github.com/go-widgets/toolkit v0.419.0 h1:WFuz73d1uFpqKRdYvgvu2OwaVvLAgueeVcBR9oazU5k=
-github.com/go-widgets/toolkit v0.419.0/go.mod h1:Pckzf+rZ/3j196NtA6GatdfPEve3711ym/2JtQjLY8k=
+github.com/go-widgets/toolkit v0.421.0 h1:0PGZu9j3GRgJjgCjaJN2f0gfIVqtMNNaB4RIAnJ8MuI=
+github.com/go-widgets/toolkit v0.421.0/go.mod h1:Pckzf+rZ/3j196NtA6GatdfPEve3711ym/2JtQjLY8k=
 github.com/go-widgets/vcs v0.1.0 h1:1pZQygSsKBWZepAgsTdqh1bwHBjPwaLM4p7bAAONGnk=
 github.com/go-widgets/vcs v0.1.0/go.mod h1:c2SbtsVVLJUJAf/vOeMKkFWZRFyMAeDrY8rfyUyIevs=
 github.com/go-widgets/webcanvas v0.17.1 h1:9LOUjowWPdbgq+9GvKMYWz5iwBWeDdKO0u+PfTZA4Nw=

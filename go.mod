@@ -7,12 +7,12 @@ require (
 	github.com/go-pkgx/bottle v0.62.1
 	github.com/go-wasmcontainers/build v0.4.0
 	github.com/go-wasmcontainers/compose v0.7.0
-	github.com/go-wasmcontainers/dashboard v0.15.1
+	github.com/go-wasmcontainers/dashboard v0.15.2
 	github.com/go-wasmcontainers/engine v0.52.0
 	github.com/go-wasmcontainers/gpu v0.26.0
 	github.com/go-wasmcontainers/relay v0.4.0
 	github.com/go-widgets/mvvm v0.15.0
-	github.com/go-widgets/toolkit v0.419.0
+	github.com/go-widgets/toolkit v0.421.0
 	github.com/go-widgets/webcanvas v0.17.1
 	github.com/klauspost/compress v1.20.4
 	github.com/mxschmitt/playwright-go v0.6401.0
