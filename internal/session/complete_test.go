@@ -29,20 +29,34 @@ func TestCompleter(t *testing.T) {
 		}
 		return ev
 	}
+	var typed, prefix string
 	for _, c := range []struct{ in, want string }{
 		{"wc\t", "wctr "},
 		// lab and lab:latest: the common prefix, no space yet.
 		{"run --rm la\t", "wctr run --rm lab"},
 		{" ec\t", "wctr run --rm lab echo "},
 	} {
-		t0 := time.Now()
-		typ(c.in)
-		if got := e.State().Line; got != c.want {
-			t.Fatalf("%q: %q, want %q", c.in, got, c.want)
+		typed += c.in
+		// A wall-clock bound on one run measures the scheduler as much as
+		// the completer: under load a descheduled goroutine or a GC pause
+		// put one Tab at 28 ms where the work is ~1 ms. A stall hits some
+		// attempts, a slow completer hits all of them, so the bound is on
+		// the fastest of several replays of this step.
+		best := time.Hour
+		for range 5 {
+			e.Reset()
+			typ(prefix)
+			t0 := time.Now()
+			typ(c.in)
+			best = min(best, time.Since(t0))
+			if got := e.State().Line; got != c.want {
+				t.Fatalf("%q: %q, want %q", c.in, got, c.want)
+			}
 		}
-		if d := time.Since(t0); d > 20*time.Millisecond {
-			t.Errorf("%q took %v", c.in, d)
+		if best > 20*time.Millisecond {
+			t.Errorf("%q took %v at best of 5", c.in, best)
 		}
+		prefix = typed
 	}
 	e.Reset()
 	typ("wctr run lab e\t")
