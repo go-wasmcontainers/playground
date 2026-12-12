@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/go-gfx/webgpu v0.19.1
-	github.com/go-pkgx/bottle v0.62.1
+	github.com/go-pkgx/bottle v0.108.4
 	github.com/go-wasmcontainers/build v0.4.0
 	github.com/go-wasmcontainers/compose v0.7.0
 	github.com/go-wasmcontainers/dashboard v0.15.2
@@ -12,9 +12,9 @@ require (
 	github.com/go-wasmcontainers/gpu v0.26.0
 	github.com/go-wasmcontainers/relay v0.4.0
 	github.com/go-widgets/mvvm v0.15.0
-	github.com/go-widgets/toolkit v0.421.0
+	github.com/go-widgets/toolkit v0.423.0
 	github.com/go-widgets/webcanvas v0.17.1
-	github.com/klauspost/compress v1.20.4
+	github.com/klauspost/compress v1.20.5
 	github.com/mxschmitt/playwright-go v0.6401.0
 	github.com/spf13/cobra v1.10.2
 	github.com/stealthrocket/net v0.2.1
@@ -61,7 +61,7 @@ require (
 	github.com/go-encryptions/zfscrypt v0.0.0-20260927173133-ff7dd33bb415 // indirect
 	github.com/go-fde/apfs v0.0.0-20260912170739-6acb57fc9eb0 // indirect
 	github.com/go-fileshare/explorer v0.4.0 // indirect
-	github.com/go-fileshare/fileshare v0.32.0 // indirect
+	github.com/go-fileshare/fileshare v0.54.2 // indirect
 	github.com/go-fileshare/portal v0.3.2 // indirect
 	github.com/go-filesystems/apfs v0.3.0 // indirect
 	github.com/go-filesystems/btrfs v0.3.0 // indirect
