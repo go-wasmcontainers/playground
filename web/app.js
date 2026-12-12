@@ -108,7 +108,8 @@
       scrollback: 5000,
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
       fontSize: 14,
-      theme: { background: "#0f1419", foreground: "#e6e1cf" },
+      // The page's own colours (style.css: the system scheme), not a palette here.
+      theme: { background: getComputedStyle(document.body).backgroundColor, foreground: getComputedStyle(document.body).color },
     });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);

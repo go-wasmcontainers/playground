@@ -35,6 +35,16 @@ terminal alone, on xterm.js, stays at
 > `shell` image gives a shell, and a line with `exec -i` gets what you type
 > (v0.4.0). No `-p` yet.
 
+## Look
+
+The page follows the style of go-agentsync/agentscope: the dashboard's
+canvas is cards over the toolkit's Slate ground, light or dark with the
+browser's colour scheme (`prefers-color-scheme`, followed live; the button in
+the header cycles system, dark, light). The page around it (header, join and
+explore dialogs, sound bar, terminal) takes the browser's system colours, so
+the two agree in both schemes. Nothing is persisted yet
+([dashboard#50](https://github.com/go-wasmcontainers/dashboard/issues/50)).
+
 ## Try
 
 ```console
