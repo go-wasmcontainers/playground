@@ -6,7 +6,7 @@
   --bg: Canvas;
   --fg: CanvasText;
   --muted: GrayText;
-  --accent: AccentColor;
+  --accent: Highlight;
   --line: color-mix(in srgb, CanvasText 22%, Canvas);
   --veil: color-mix(in srgb, Canvas 92%, transparent);
   --danger: color-mix(in srgb, red 70%, CanvasText);
@@ -46,7 +46,7 @@ header a {
 }
 #notice button {
   font: inherit;
-  color: var(--bg);
+  color: HighlightText;
   background: var(--accent);
   border: 0;
   border-radius: 4px;

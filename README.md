@@ -41,8 +41,10 @@ The page follows the style of go-agentsync/agentscope: the dashboard's
 canvas is cards over the toolkit's Slate ground, light or dark with the
 browser's colour scheme (`prefers-color-scheme`, followed live; the button in
 the header cycles system, dark, light). The page around it (header, join and
-explore dialogs, sound bar, terminal) takes the browser's system colours, so
-the two agree in both schemes. Nothing is persisted yet
+explore dialogs, sound bar, terminal) takes the browser's system colours and
+follows the system scheme live, so the two agree while the button is on
+`system`. A mode forced with the button moves the canvas only, and nothing is
+persisted yet
 ([dashboard#50](https://github.com/go-wasmcontainers/dashboard/issues/50)).
 
 ## Try
