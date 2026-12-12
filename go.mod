@@ -7,12 +7,12 @@ require (
 	github.com/go-pkgx/bottle v0.62.1
 	github.com/go-wasmcontainers/build v0.4.0
 	github.com/go-wasmcontainers/compose v0.7.0
-	github.com/go-wasmcontainers/dashboard v0.15.2
+	github.com/go-wasmcontainers/dashboard v0.16.0
 	github.com/go-wasmcontainers/engine v0.52.0
 	github.com/go-wasmcontainers/gpu v0.26.0
 	github.com/go-wasmcontainers/relay v0.4.0
 	github.com/go-widgets/mvvm v0.15.0
-	github.com/go-widgets/toolkit v0.421.0
+	github.com/go-widgets/toolkit v0.423.0
 	github.com/go-widgets/webcanvas v0.17.1
 	github.com/klauspost/compress v1.20.4
 	github.com/mxschmitt/playwright-go v0.6401.0
@@ -89,7 +89,7 @@ require (
 	github.com/go-fsctl/btrfs v0.1.1 // indirect
 	github.com/go-fsctl/projquota v0.1.0 // indirect
 	github.com/go-fsctl/zfs v0.1.1 // indirect
-	github.com/go-gfx/gfx v0.42.0 // indirect
+	github.com/go-gfx/gfx v0.44.0 // indirect
 	github.com/go-gfx/wgsl v0.4.0 // indirect
 	github.com/go-gtk/gtk4 v0.9.0 // indirect
 	github.com/go-icons/iconoir v0.3.0 // indirect
@@ -108,7 +108,7 @@ require (
 	github.com/go-quake1/engine v0.57.0 // indirect
 	github.com/go-richdoc/richdoc v0.7.0 // indirect
 	github.com/go-simd/boxfilter v0.2.0 // indirect
-	github.com/go-simd/floats v0.42.0 // indirect
+	github.com/go-simd/floats v0.44.0 // indirect
 	github.com/go-sql-driver/mysql v1.10.1 // indirect
 	github.com/go-stack/stack v1.8.1 // indirect
 	github.com/go-typeset/bidi v0.3.1 // indirect
@@ -182,15 +182,15 @@ require (
 	go.opentelemetry.io/otel v1.45.0 // indirect
 	go.opentelemetry.io/otel/metric v1.45.0 // indirect
 	go.opentelemetry.io/otel/trace v1.45.0 // indirect
-	golang.org/x/crypto v0.58.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20231006140011-7918f672742d // indirect
 	golang.org/x/mod v0.42.0 // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
-	golang.org/x/sync v0.24.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/tools v0.52.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1 // indirect
 	google.golang.org/grpc v1.85.0 // indirect

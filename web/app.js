@@ -98,6 +98,24 @@
     }, () => {});
   }
 
+  // The terminal's colours: ground, ink and cursor are the page's own (style.css,
+  // the system scheme); the ANSI colours that vanish on a light ground (white,
+  // yellow, bright variants) get darker values in the light scheme.
+  function termTheme() {
+    const cs = getComputedStyle(document.body);
+    const t = { background: cs.backgroundColor, foreground: cs.color, cursor: cs.color, cursorAccent: cs.backgroundColor };
+    if (!window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      Object.assign(t, {
+        selectionBackground: "rgba(0, 0, 0, 0.2)",
+        black: "#000000", red: "#b42318", green: "#1a7f37", yellow: "#7d5a00",
+        blue: "#0b57d0", magenta: "#8e24aa", cyan: "#00717f", white: "#4d4d4d",
+        brightBlack: "#5f6368", brightRed: "#d92d20", brightGreen: "#1a7f37", brightYellow: "#8a6100",
+        brightBlue: "#1a73e8", brightMagenta: "#a142c4", brightCyan: "#00838f", brightWhite: "#1d1f21",
+      });
+    }
+    return t;
+  }
+
   // The xterm.js terminal, in ?ui=terminal only; in dashboard mode a stub
   // that writes nowhere.
   let term = { cols: 80, focus() {}, write() {}, writeln() {}, onData() {}, onResize() {}, buffer: { active: { length: 0 } } };
@@ -108,7 +126,11 @@
       scrollback: 5000,
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
       fontSize: 14,
-      theme: { background: "#0f1419", foreground: "#e6e1cf" },
+      theme: termTheme(),
+    });
+    // Follow the system scheme live, as the page and the canvas do.
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      term.options.theme = termTheme();
     });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
