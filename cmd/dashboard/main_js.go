@@ -81,6 +81,7 @@ func main() {
 	scene = ui.New(app, q, w, h)
 	// The page's side, the dashboard's one implementation: joining a class,
 	// and the GPU surfaces' frames (drawn, acknowledged) and input.
+	host.ConnectColorScheme(g, q, scene) // light or dark with the browser, as agentscope's web host does
 	host.ConnectClass(g, worker, app, q)
 	host.ConnectSurfaces(worker, app, q, scene)
 	connectCompose(g, sess, app, q)
