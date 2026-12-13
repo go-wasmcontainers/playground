@@ -154,8 +154,8 @@ github.com/go-fsctl/projquota v0.1.0 h1:NSWA55JESIBAoJaME1c2q9wwF2X/aZsuSEsxEuip
 github.com/go-fsctl/projquota v0.1.0/go.mod h1:x07Bg8yNDXK19NvKLT0Ow1sdDNN/sSHQRbwdnoh1zZM=
 github.com/go-fsctl/zfs v0.1.1 h1:JLBXypN1Mu/fTwtL9a6E1xeseP9dzaranW9Z842OTgc=
 github.com/go-fsctl/zfs v0.1.1/go.mod h1:s4GQwY2JUSKljp/m76JJwZ0H0PyYHPlDbaaZBfhADRE=
-github.com/go-gfx/gfx v0.44.0 h1:Z9MjWNch5Y1x6vhtzNVvPROtHHTHCdupZ7XVKntPAAg=
-github.com/go-gfx/gfx v0.44.0/go.mod h1:hxlz1mE4cWElBjah97Vuw3fnP6vGZOdccg79tPO3FzY=
+github.com/go-gfx/gfx v0.45.0 h1:iX6C4w2gyMtr/uisn9hkC8195CdoTpZ4G3yY1R4fHto=
+github.com/go-gfx/gfx v0.45.0/go.mod h1:hxlz1mE4cWElBjah97Vuw3fnP6vGZOdccg79tPO3FzY=
 github.com/go-gfx/webgpu v0.19.1 h1:z4ApAzhuBdGZxG51G5YmRyi1NFuEWUlzopCR0d7ZTtM=
 github.com/go-gfx/webgpu v0.19.1/go.mod h1:NHtvGQYoTGdHBglsv9LBfDbeMAx2DmMIxKvfZVKDD8s=
 github.com/go-gfx/wgsl v0.4.0 h1:SJOaSkvTcPvK9wdp3vM8ruXFvtxeFLvYEBLV3ZPm4zA=
@@ -221,8 +221,8 @@ github.com/go-wasmcontainers/build v0.4.0 h1:g4aDR3CBe/vVPrBUfW1hRJHDqWAyA4EmaJv
 github.com/go-wasmcontainers/build v0.4.0/go.mod h1:XPYM+KFCU/HImvOB8y+5Gccg0CG0cBnW2tjWjjAkUXM=
 github.com/go-wasmcontainers/compose v0.7.0 h1:56gfFBGOUVWtLJC6nvzq0mtaQkGClIqE6VaEJu3XRFs=
 github.com/go-wasmcontainers/compose v0.7.0/go.mod h1:owm+tGnDxiDmbNH97M8II5sKo/wygGHwRUGH2QWwihA=
-github.com/go-wasmcontainers/dashboard v0.17.0 h1:GImQuZFu5qn+bWqPl0AMxt9XoS//as3HSOkCXkiDlpk=
-github.com/go-wasmcontainers/dashboard v0.17.0/go.mod h1:SwB3IKqFzkI7UxJrJpY5HFU2KkGTYwfSfKxnwQxnZqk=
+github.com/go-wasmcontainers/dashboard v0.17.1 h1:jRSA9YW1PDqZASR61NhEj/4fDiitqRZn3iSD3MZ5pPc=
+github.com/go-wasmcontainers/dashboard v0.17.1/go.mod h1:w62QiIlY1RSmHJInOvfqygUoqcHF8qkopQORiO6my+s=
 github.com/go-wasmcontainers/engine v0.52.0 h1:9F7sh7rMxgy+kPNvpBHQf+rysPCdGLNUNNqa40fVEd0=
 github.com/go-wasmcontainers/engine v0.52.0/go.mod h1:mylpeKQ+hSp7ZPHA4szTjsWHyEGLA/KAGHhxd9Iuy4Q=
 github.com/go-wasmcontainers/gpu v0.26.0 h1:a7X+JI9AqPQEMR2De3qh5hI/Y/CCrHVPtdMC6m75KdA=
@@ -245,8 +245,8 @@ github.com/go-widgets/shellterm v0.1.2 h1:7MtnuHtWkp4v9FF471PyyCjoLUoZgY6CT9g1Gf
 github.com/go-widgets/shellterm v0.1.2/go.mod h1:aKLBjoQo61JquEUzQm6C/LXwYlDfGXrKcDFgSKIsyQM=
 github.com/go-widgets/textinput v0.1.1 h1:3NZD5CJm5XYSWA3YzQ64tXC86gnEQ0UlNPL5qJeIUSs=
 github.com/go-widgets/textinput v0.1.1/go.mod h1:Y/k3PDtUEMQ/4psCVKdmUStNWa/EsVAMcCKG2lEtQ5c=
-github.com/go-widgets/toolkit v0.423.0 h1:8BpugC49fDP9Y/yW1lTWUOSyVn6sT187XIHGO+zDWg0=
-github.com/go-widgets/toolkit v0.423.0/go.mod h1:l5yVnoMyhYScf1lf+Z8zjLj3GIQByKAJRw0G7ONswG8=
+github.com/go-widgets/toolkit v0.430.0 h1:IBr1zLncITkLK2EmQC9m1zWMTHinqrCwBpaEtairaBM=
+github.com/go-widgets/toolkit v0.430.0/go.mod h1:ZNdGNx1bHrD4MZ2XdJ78EymgG16qG/BeQftM/p5A0Wk=
 github.com/go-widgets/vcs v0.1.0 h1:1pZQygSsKBWZepAgsTdqh1bwHBjPwaLM4p7bAAONGnk=
 github.com/go-widgets/vcs v0.1.0/go.mod h1:c2SbtsVVLJUJAf/vOeMKkFWZRFyMAeDrY8rfyUyIevs=
 github.com/go-widgets/webcanvas v0.17.1 h1:9LOUjowWPdbgq+9GvKMYWz5iwBWeDdKO0u+PfTZA4Nw=
