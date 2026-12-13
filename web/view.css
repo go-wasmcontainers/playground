@@ -1,13 +1,14 @@
+/* Light or dark with the system, as style.css does: no palette is written
+   here, the page takes the browser's own system colours for the scheme in
+   force. */
+:root {
+  color-scheme: light dark;
+  --line: color-mix(in srgb, CanvasText 22%, Canvas);
+}
 html, body { margin: 0; height: 100%; }
-body { display: flex; flex-direction: column; font: 14px/1.4 system-ui, sans-serif; background: #fff; color: #1d1f21; }
-header { padding: 6px 12px; border-bottom: 1px solid #d9d9d6; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
-#status { color: #5f6368; }
-#status.error { color: #b42318; }
+body { display: flex; flex-direction: column; font: 14px/1.4 system-ui, sans-serif; background: Canvas; color: CanvasText; }
+header { padding: 6px 12px; border-bottom: 1px solid var(--line); display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+#status { color: GrayText; }
+#status.error { color: color-mix(in srgb, red 70%, CanvasText); }
 main { flex: 1; min-height: 0; }
 main iframe { display: block; width: 100%; height: 100%; border: 0; }
-@media (prefers-color-scheme: dark) {
-  body { background: #15171a; color: #e6e6e3; }
-  header { border-color: #34373c; }
-  #status { color: #9aa0a6; }
-  #status.error { color: #ff8a80; }
-}
