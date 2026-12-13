@@ -5,7 +5,7 @@
   color-scheme: light dark;
   --bg: Canvas;
   --fg: CanvasText;
-  --muted: GrayText;
+  --muted: color-mix(in srgb, CanvasText 68%, Canvas);
   --accent: LinkText;
   --line: color-mix(in srgb, CanvasText 22%, Canvas);
   --veil: color-mix(in srgb, Canvas 92%, transparent);
