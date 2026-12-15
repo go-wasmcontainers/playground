@@ -239,8 +239,8 @@ func TestReview86HostileNamesKeepTheHeldFiles(t *testing.T) {
 	if got := s.ComposeFiles().Names(); len(got) != 1 || got[0] != "compose.yaml" {
 		t.Fatalf("held files after refusals: %q", got)
 	}
-	if s.imp.get() != "" {
-		t.Logf("note: a refused import forgets the project of the files still held (imp=%q)", s.imp.get())
+	if got := s.imp.get(); got != "demo" {
+		t.Errorf("a refused import changed the project of the files still held: imp=%q, want %q", got, "demo")
 	}
 	// The files are still held, so is the export still served?
 	r = rec{}

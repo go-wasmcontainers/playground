@@ -56,6 +56,77 @@ type importedProject struct {
 	op   sync.Mutex
 	mu   sync.Mutex
 	name string
+	// gen counts imports, taken under op: an import's reports run after op is
+	// released, and one that a later import has overtaken is dropped, so the
+	// view is never told about the older project last.
+	gen uint64
+
+	// Reports are delivered one at a time, in the order the operations queued
+	// them (qmu guards queue and draining): whoever finds no delivery under way
+	// becomes the deliverer, and an operation that finds one (another goroutine,
+	// or a report that re-entered the session) only queues its reports and
+	// returns. A report is never made after a later one, and the generation is
+	// checked at the instant of delivery, which only the deliverer reaches.
+	qmu      sync.Mutex
+	queue    []queuedReport
+	draining bool
+}
+
+// queuedReport is one report; a guarded one is dropped when an import later
+// than gen has been accepted.
+type queuedReport struct {
+	f       func()
+	gen     uint64
+	guarded bool
+}
+
+func (p *importedProject) deliver(calls reportCalls) {
+	p.qmu.Lock()
+	p.queue = append(p.queue, calls...)
+	if p.draining {
+		p.qmu.Unlock()
+		return
+	}
+	p.draining = true
+	// A report that panics must neither leave delivery stuck nor strand the
+	// reports queued behind it: each runs on its own, the rest are still made,
+	// and the first panic is raised again, in this goroutine, once the queue is
+	// empty.
+	var panicked any
+	var didPanic bool
+	run := func(f func()) {
+		defer func() {
+			if r := recover(); r != nil && !didPanic {
+				panicked, didPanic = r, true
+			}
+		}()
+		f()
+	}
+	defer func() {
+		if didPanic {
+			panic(panicked)
+		}
+	}()
+	for len(p.queue) > 0 {
+		q := p.queue[0]
+		p.queue[0] = queuedReport{}
+		p.queue = p.queue[1:]
+		p.qmu.Unlock()
+		if !q.guarded || p.current(q.gen) {
+			run(q.f)
+		}
+		p.qmu.Lock()
+	}
+	p.draining = false
+	p.qmu.Unlock()
+}
+
+func (p *importedProject) next() uint64 { p.mu.Lock(); defer p.mu.Unlock(); p.gen++; return p.gen }
+func (p *importedProject) cur() uint64  { p.mu.Lock(); defer p.mu.Unlock(); return p.gen }
+func (p *importedProject) current(g uint64) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.gen == g
 }
 
 // maxDocument is the most a `compose config` document may be, as the import
@@ -119,42 +190,91 @@ func (s *Session) HasCompose() bool { return len(s.ComposeFiles().Names()) > 0 }
 // `wctr compose config` over them as a preview, and reports the project and
 // the preview. It returns "" or the refusal (also reported through Failed).
 func (s *Session) ImportCompose(ctx context.Context, files []composefs.File, rep ComposeReport) string {
+	msg, calls := s.importLocked(ctx, files, rep)
+	if afterImportUnlock != nil {
+		afterImportUnlock()
+	}
+	// The reports run with the lock released: a report that re-enters the
+	// session (or blocks) cannot deadlock an import or an export. Each is
+	// dropped if a later import has overtaken this one (see importedProject.gen);
+	// a report already under way is not recalled.
+	s.imp.deliver(calls)
+	return msg
+}
+
+// afterImportUnlock is a test seam: called between an import's release of the
+// lock and its first report, where a descheduled goroutine would wait.
+var afterImportUnlock func()
+
+// afterExportUnlock is the same seam for an export.
+var afterExportUnlock func()
+
+// reportCalls are the reports an operation decided on while it held the lock,
+// in order; they are made once it has released it.
+type reportCalls []queuedReport
+
+func (c *reportCalls) add(f func()) { *c = append(*c, queuedReport{f: f}) }
+
+// addGuarded queues a report dropped once an import later than gen is accepted.
+func (c *reportCalls) addGuarded(gen uint64, f func()) {
+	*c = append(*c, queuedReport{f: f, gen: gen, guarded: true})
+}
+
+func (s *Session) importLocked(ctx context.Context, files []composefs.File, rep ComposeReport) (string, reportCalls) {
+	var calls reportCalls
 	s.imp.op.Lock()
 	defer s.imp.op.Unlock()
 	if err := s.ComposeFiles().Import(files); err != nil {
 		// Refused before a byte was kept: the files held, and the project they
-		// were imported as, are as they were.
-		rep.failed(err.Error())
-		return err.Error()
+		// were imported as, are as they were, so the generation does not move
+		// and the reports of the import that holds them stand.
+		msg := err.Error()
+		calls.add(func() { rep.failed(msg) })
+		return msg, calls
 	}
+	// The import is accepted: it overtakes the earlier ones, whose reports not
+	// yet made are dropped; add queues this one's reports likewise.
+	gen := s.imp.next()
+	add := func(f func()) { calls.addGuarded(gen, f) }
 	// From here the store holds the new files: until their preview succeeds no
 	// project is imported.
 	s.imp.set("")
 	args := []string{"compose", "config"}
 	doc, errText, ok, over := s.config(ctx, args)
 	if !ok || over {
-		rep.imported("")
 		msg := "import: compose config: " + errText
 		if over {
 			msg = fmt.Sprintf("import: the resolved document is larger than %d bytes", maxDocument)
 		}
-		rep.failed(msg)
-		return msg
+		add(func() { rep.imported("") })
+		add(func() { rep.failed(msg) })
+		return msg, calls
 	}
 	project := projectOf(doc)
 	s.imp.set(project)
-	rep.imported(project)
-	rep.done(args, doc)
-	return ""
+	add(func() { rep.imported(project) })
+	add(func() { rep.done(args, doc) })
+	return "", calls
 }
 
 // ExportCompose returns the resolved compose text of the imported project. It
 // is refused, and the refusal reported, for any other project, for a name that
 // is not one, and when the store no longer holds the imported files.
 func (s *Session) ExportCompose(ctx context.Context, project string, rep ComposeReport) (string, error) {
-	fail := func(msg string) (string, error) {
-		rep.failed(msg)
-		return "", errors.New(msg)
+	doc, calls, err := s.exportLocked(ctx, project, rep)
+	// With the lock released, as in ImportCompose.
+	if afterExportUnlock != nil {
+		afterExportUnlock()
+	}
+	s.imp.deliver(calls)
+	return doc, err
+}
+
+func (s *Session) exportLocked(ctx context.Context, project string, rep ComposeReport) (string, reportCalls, error) {
+	var calls reportCalls
+	fail := func(msg string) (string, reportCalls, error) {
+		calls.add(func() { rep.failed(msg) })
+		return "", calls, errors.New(msg)
 	}
 	if !projectName.MatchString(project) {
 		return fail("export: not a project name")
@@ -175,8 +295,10 @@ func (s *Session) ExportCompose(ctx context.Context, project string, rep Compose
 	if !ok || doc == "" {
 		return fail("export: " + errText)
 	}
-	rep.done(args, doc)
-	return doc, nil
+	// The document is of the project imported by the generation read here, under
+	// op: once a later import is accepted it is stale and is not reported.
+	calls.addGuarded(s.imp.cur(), func() { rep.done(args, doc) })
+	return doc, calls, nil
 }
 
 // projectOf reads the top-level `name:` of a resolved compose document.
