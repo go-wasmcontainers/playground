@@ -88,13 +88,23 @@ func (p *importedProject) deliver(calls reportCalls) {
 		return
 	}
 	p.draining = true
+	// A report that panics must neither leave delivery stuck nor strand the
+	// reports queued behind it: each runs on its own, the rest are still made,
+	// and the first panic is raised again, in this goroutine, once the queue is
+	// empty.
+	var panicked any
+	var didPanic bool
+	run := func(f func()) {
+		defer func() {
+			if r := recover(); r != nil && !didPanic {
+				panicked, didPanic = r, true
+			}
+		}()
+		f()
+	}
 	defer func() {
-		// A report that panics must not leave delivery stuck.
-		if r := recover(); r != nil {
-			p.qmu.Lock()
-			p.draining = false
-			p.qmu.Unlock()
-			panic(r)
+		if didPanic {
+			panic(panicked)
 		}
 	}()
 	for len(p.queue) > 0 {
@@ -103,7 +113,7 @@ func (p *importedProject) deliver(calls reportCalls) {
 		p.queue = p.queue[1:]
 		p.qmu.Unlock()
 		if !q.guarded || p.current(q.gen) {
-			q.f()
+			run(q.f)
 		}
 		p.qmu.Lock()
 	}
@@ -112,6 +122,7 @@ func (p *importedProject) deliver(calls reportCalls) {
 }
 
 func (p *importedProject) next() uint64 { p.mu.Lock(); defer p.mu.Unlock(); p.gen++; return p.gen }
+func (p *importedProject) cur() uint64  { p.mu.Lock(); defer p.mu.Unlock(); return p.gen }
 func (p *importedProject) current(g uint64) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -195,6 +206,9 @@ func (s *Session) ImportCompose(ctx context.Context, files []composefs.File, rep
 // lock and its first report, where a descheduled goroutine would wait.
 var afterImportUnlock func()
 
+// afterExportUnlock is the same seam for an export.
+var afterExportUnlock func()
+
 // reportCalls are the reports an operation decided on while it held the lock,
 // in order; they are made once it has released it.
 type reportCalls []queuedReport
@@ -249,6 +263,9 @@ func (s *Session) importLocked(ctx context.Context, files []composefs.File, rep 
 func (s *Session) ExportCompose(ctx context.Context, project string, rep ComposeReport) (string, error) {
 	doc, calls, err := s.exportLocked(ctx, project, rep)
 	// With the lock released, as in ImportCompose.
+	if afterExportUnlock != nil {
+		afterExportUnlock()
+	}
 	s.imp.deliver(calls)
 	return doc, err
 }
@@ -278,7 +295,9 @@ func (s *Session) exportLocked(ctx context.Context, project string, rep ComposeR
 	if !ok || doc == "" {
 		return fail("export: " + errText)
 	}
-	calls.add(func() { rep.done(args, doc) })
+	// The document is of the project imported by the generation read here, under
+	// op: once a later import is accepted it is stale and is not reported.
+	calls.addGuarded(s.imp.cur(), func() { rep.done(args, doc) })
 	return doc, calls, nil
 }
 
