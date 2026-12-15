@@ -7,7 +7,7 @@ require (
 	github.com/go-pkgx/bottle v0.62.1
 	github.com/go-wasmcontainers/build v0.4.0
 	github.com/go-wasmcontainers/compose v0.7.0
-	github.com/go-wasmcontainers/dashboard v0.17.2
+	github.com/go-wasmcontainers/dashboard v0.17.4
 	github.com/go-wasmcontainers/engine v0.52.0
 	github.com/go-wasmcontainers/gpu v0.26.0
 	github.com/go-wasmcontainers/relay v0.4.0
@@ -121,7 +121,7 @@ require (
 	github.com/go-widgets/lineedit v0.1.1 // indirect
 	github.com/go-widgets/mvvmtk v0.15.0 // indirect
 	github.com/go-widgets/painter v0.22.0 // indirect
-	github.com/go-widgets/shellterm v0.1.2 // indirect
+	github.com/go-widgets/shellterm v0.1.3 // indirect
 	github.com/go-widgets/textinput v0.1.1 // indirect
 	github.com/go-widgets/vcs v0.1.0 // indirect
 	github.com/go-widgets/window v0.89.1 // indirect

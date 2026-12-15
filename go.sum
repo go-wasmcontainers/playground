@@ -221,8 +221,8 @@ github.com/go-wasmcontainers/build v0.4.0 h1:g4aDR3CBe/vVPrBUfW1hRJHDqWAyA4EmaJv
 github.com/go-wasmcontainers/build v0.4.0/go.mod h1:XPYM+KFCU/HImvOB8y+5Gccg0CG0cBnW2tjWjjAkUXM=
 github.com/go-wasmcontainers/compose v0.7.0 h1:56gfFBGOUVWtLJC6nvzq0mtaQkGClIqE6VaEJu3XRFs=
 github.com/go-wasmcontainers/compose v0.7.0/go.mod h1:owm+tGnDxiDmbNH97M8II5sKo/wygGHwRUGH2QWwihA=
-github.com/go-wasmcontainers/dashboard v0.17.2 h1:LG4FEc2Qw8XXVuS8ecRu0+sYWdmLUXC/1VTRn449NMc=
-github.com/go-wasmcontainers/dashboard v0.17.2/go.mod h1:/HsWhaMbhRWZ76dsGq/fInw3pQHYDlsJG6oYLBFwmjI=
+github.com/go-wasmcontainers/dashboard v0.17.4 h1:rF1L2mBxJyH06DJeAu5+6gjktwwzDbFDEk97H2/t8wE=
+github.com/go-wasmcontainers/dashboard v0.17.4/go.mod h1:QDIYZynuXfvFcUg/QCkcKRfKoPVIjgoh6wSz+NVu41I=
 github.com/go-wasmcontainers/engine v0.52.0 h1:9F7sh7rMxgy+kPNvpBHQf+rysPCdGLNUNNqa40fVEd0=
 github.com/go-wasmcontainers/engine v0.52.0/go.mod h1:mylpeKQ+hSp7ZPHA4szTjsWHyEGLA/KAGHhxd9Iuy4Q=
 github.com/go-wasmcontainers/gpu v0.26.0 h1:a7X+JI9AqPQEMR2De3qh5hI/Y/CCrHVPtdMC6m75KdA=
@@ -241,8 +241,8 @@ github.com/go-widgets/mvvmtk v0.15.0 h1:mHlPrnBGsFZoAVuSRnY+0LJd6AX6Vx20ocssXySx
 github.com/go-widgets/mvvmtk v0.15.0/go.mod h1:0mZHd8eu7W2TgGyt3Qrum3c2SPRkI1/uJnoWAFzFZDQ=
 github.com/go-widgets/painter v0.22.0 h1:/W6/j34gwqYXYzkS8H98gVYKZ3MsZOb25on1LHxJy6c=
 github.com/go-widgets/painter v0.22.0/go.mod h1:uwNd4vsDklrWHtRaq+/Y65/qlw6FWfhXtlWvke1fulw=
-github.com/go-widgets/shellterm v0.1.2 h1:7MtnuHtWkp4v9FF471PyyCjoLUoZgY6CT9g1GflcEJY=
-github.com/go-widgets/shellterm v0.1.2/go.mod h1:aKLBjoQo61JquEUzQm6C/LXwYlDfGXrKcDFgSKIsyQM=
+github.com/go-widgets/shellterm v0.1.3 h1:9Myqz1aM19pgSyaf5Y3jfISBxz+QKi5ImkkPgITNtCk=
+github.com/go-widgets/shellterm v0.1.3/go.mod h1:TQGbxEvHPzcX8Rgtnt7g0z1nNIjpdHlGjoO4m+shS5Q=
 github.com/go-widgets/textinput v0.1.1 h1:3NZD5CJm5XYSWA3YzQ64tXC86gnEQ0UlNPL5qJeIUSs=
 github.com/go-widgets/textinput v0.1.1/go.mod h1:Y/k3PDtUEMQ/4psCVKdmUStNWa/EsVAMcCKG2lEtQ5c=
 github.com/go-widgets/toolkit v0.431.0 h1:pDaKYxM4jvzYdYnhJ4K4t5bh4eNwiGNpC1nn/Hn9/sA=
