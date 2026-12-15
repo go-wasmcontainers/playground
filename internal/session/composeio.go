@@ -60,6 +60,55 @@ type importedProject struct {
 	// released, and one that a later import has overtaken is dropped, so the
 	// view is never told about the older project last.
 	gen uint64
+
+	// Reports are delivered one at a time, in the order the operations queued
+	// them (qmu guards queue and draining): whoever finds no delivery under way
+	// becomes the deliverer, and an operation that finds one (another goroutine,
+	// or a report that re-entered the session) only queues its reports and
+	// returns. A report is never made after a later one, and the generation is
+	// checked at the instant of delivery, which only the deliverer reaches.
+	qmu      sync.Mutex
+	queue    []queuedReport
+	draining bool
+}
+
+// queuedReport is one report; a guarded one is dropped when an import later
+// than gen has been accepted.
+type queuedReport struct {
+	f       func()
+	gen     uint64
+	guarded bool
+}
+
+func (p *importedProject) deliver(calls reportCalls) {
+	p.qmu.Lock()
+	p.queue = append(p.queue, calls...)
+	if p.draining {
+		p.qmu.Unlock()
+		return
+	}
+	p.draining = true
+	defer func() {
+		// A report that panics must not leave delivery stuck.
+		if r := recover(); r != nil {
+			p.qmu.Lock()
+			p.draining = false
+			p.qmu.Unlock()
+			panic(r)
+		}
+	}()
+	for len(p.queue) > 0 {
+		q := p.queue[0]
+		p.queue[0] = queuedReport{}
+		p.queue = p.queue[1:]
+		p.qmu.Unlock()
+		if !q.guarded || p.current(q.gen) {
+			q.f()
+		}
+		p.qmu.Lock()
+	}
+	p.draining = false
+	p.qmu.Unlock()
 }
 
 func (p *importedProject) next() uint64 { p.mu.Lock(); defer p.mu.Unlock(); p.gen++; return p.gen }
@@ -138,7 +187,7 @@ func (s *Session) ImportCompose(ctx context.Context, files []composefs.File, rep
 	// session (or blocks) cannot deadlock an import or an export. Each is
 	// dropped if a later import has overtaken this one (see importedProject.gen);
 	// a report already under way is not recalled.
-	calls.run()
+	s.imp.deliver(calls)
 	return msg
 }
 
@@ -148,37 +197,31 @@ var afterImportUnlock func()
 
 // reportCalls are the reports an operation decided on while it held the lock,
 // in order; they are made once it has released it.
-type reportCalls []func()
+type reportCalls []queuedReport
 
-func (c *reportCalls) add(f func()) { *c = append(*c, f) }
+func (c *reportCalls) add(f func()) { *c = append(*c, queuedReport{f: f}) }
 
-func (c reportCalls) run() {
-	for _, f := range c {
-		f()
-	}
+// addGuarded queues a report dropped once an import later than gen is accepted.
+func (c *reportCalls) addGuarded(gen uint64, f func()) {
+	*c = append(*c, queuedReport{f: f, gen: gen, guarded: true})
 }
 
 func (s *Session) importLocked(ctx context.Context, files []composefs.File, rep ComposeReport) (string, reportCalls) {
 	var calls reportCalls
 	s.imp.op.Lock()
 	defer s.imp.op.Unlock()
-	gen := s.imp.next()
-	// add queues a report that is dropped when a later import has overtaken
-	// this one by the time it would be made.
-	add := func(f func()) {
-		calls.add(func() {
-			if s.imp.current(gen) {
-				f()
-			}
-		})
-	}
 	if err := s.ComposeFiles().Import(files); err != nil {
 		// Refused before a byte was kept: the files held, and the project they
-		// were imported as, are as they were.
+		// were imported as, are as they were, so the generation does not move
+		// and the reports of the import that holds them stand.
 		msg := err.Error()
-		add(func() { rep.failed(msg) })
+		calls.add(func() { rep.failed(msg) })
 		return msg, calls
 	}
+	// The import is accepted: it overtakes the earlier ones, whose reports not
+	// yet made are dropped; add queues this one's reports likewise.
+	gen := s.imp.next()
+	add := func(f func()) { calls.addGuarded(gen, f) }
 	// From here the store holds the new files: until their preview succeeds no
 	// project is imported.
 	s.imp.set("")
@@ -206,7 +249,7 @@ func (s *Session) importLocked(ctx context.Context, files []composefs.File, rep 
 func (s *Session) ExportCompose(ctx context.Context, project string, rep ComposeReport) (string, error) {
 	doc, calls, err := s.exportLocked(ctx, project, rep)
 	// With the lock released, as in ImportCompose.
-	calls.run()
+	s.imp.deliver(calls)
 	return doc, err
 }
 

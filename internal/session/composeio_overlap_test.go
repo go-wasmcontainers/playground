@@ -32,17 +32,26 @@ func TestSlowReportDoesNotBlockTheNextImport(t *testing.T) {
 	}
 	go func() { defer close(doneB); s.ImportCompose(context.Background(), b, repB) }()
 
+	// B's import returns while A's report is still under way; its own reports
+	// wait their turn, so the view never hears them before A's.
+	select {
+	case <-doneB:
+	case <-time.After(10 * time.Second):
+		t.Fatal("B is blocked behind A's report: the report runs under the lock")
+	}
+	if got := s.imp.get(); got != "bbb" {
+		t.Fatalf("B returned but the project is %q", got)
+	}
+	close(release)
+	<-doneA
 	select {
 	case p := <-bImported:
 		if p != "bbb" {
 			t.Fatalf("B imported %q", p)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("B is blocked behind A's report: the report runs under the lock")
+		t.Fatal("B's report was never delivered")
 	}
-	<-doneB
-	close(release)
-	<-doneA
 	if got, held := s.imp.get(), "bbb"; got != held {
 		t.Fatalf("after A then B, project %q, files of %q", got, held)
 	}
