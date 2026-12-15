@@ -2,6 +2,8 @@ package session
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -94,9 +96,11 @@ func TestReportsMayReenterTheSession(t *testing.T) {
 
 	// And an export's own report.
 	done := make(chan struct{})
+	var exportDone bool
 	go func() {
 		defer close(done)
 		s.ExportCompose(ctx, "aaa", ComposeReport{Done: func([]string, string) {
+			exportDone = true
 			s.ImportCompose(ctx, files, ComposeReport{})
 		}})
 	}()
@@ -104,5 +108,61 @@ func TestReportsMayReenterTheSession(t *testing.T) {
 	case <-done:
 	case <-time.After(20 * time.Second):
 		t.Fatal("deadlock: an export whose report re-enters the session never returns")
+	}
+	if !exportDone {
+		t.Fatal("the export's Done report did not run")
+	}
+}
+
+// An import whose reports are delayed past a later import's must not tell the
+// view about its project last: the view would show "aaa" over bbb's files.
+// A is held in its first report (as a descheduled goroutine would be); B
+// imports and reports; A resumes and its remaining reports are dropped.
+func TestSupersededImportReportsAreDropped(t *testing.T) {
+	a := []composefs.File{{Name: "compose.yaml", Data: []byte("name: aaa\nservices:\n  web:\n    image: hello\n")}}
+	b := []composefs.File{{Name: "compose.yaml", Data: []byte("name: bbb\nservices:\n  api:\n    image: hello\n")}}
+	s := noEngine()
+	ctx := context.Background()
+	var mu sync.Mutex
+	var told []string
+	note := func(p string) { mu.Lock(); told = append(told, p); mu.Unlock() }
+	gate, entered := make(chan struct{}), make(chan struct{})
+	var first atomic.Bool
+	afterImportUnlock = func() {
+		// Only the first import (A) waits; Once.Do would block B behind it.
+		if first.CompareAndSwap(false, true) {
+			close(entered)
+			<-gate
+		}
+	}
+	t.Cleanup(func() { afterImportUnlock = nil })
+	repA := ComposeReport{Imported: note, Done: func([]string, string) { note("A-done") }}
+	repB := ComposeReport{Imported: note, Done: func([]string, string) { note("B-done") }}
+	finished := make(chan struct{})
+	go func() { defer close(finished); s.ImportCompose(ctx, a, repA) }()
+	select {
+	case <-entered:
+	case <-time.After(20 * time.Second):
+		t.Fatal("import A never reached its report")
+	}
+	s.ImportCompose(ctx, b, repB)
+	close(gate)
+	select {
+	case <-finished:
+	case <-time.After(20 * time.Second):
+		t.Fatal("import A never returned")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(told) == 0 || told[len(told)-1] != "B-done" {
+		t.Errorf("the view was told %v; the last report must be B's", told)
+	}
+	for _, x := range told {
+		if x == "A-done" {
+			t.Errorf("a superseded import's Done report was made: %v", told)
+		}
+	}
+	if got := s.imp.get(); got != "bbb" {
+		t.Errorf("session holds %q, want bbb", got)
 	}
 }

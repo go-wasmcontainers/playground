@@ -56,6 +56,17 @@ type importedProject struct {
 	op   sync.Mutex
 	mu   sync.Mutex
 	name string
+	// gen counts imports, taken under op: an import's reports run after op is
+	// released, and one that a later import has overtaken is dropped, so the
+	// view is never told about the older project last.
+	gen uint64
+}
+
+func (p *importedProject) next() uint64 { p.mu.Lock(); defer p.mu.Unlock(); p.gen++; return p.gen }
+func (p *importedProject) current(g uint64) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.gen == g
 }
 
 // maxDocument is the most a `compose config` document may be, as the import
@@ -120,11 +131,20 @@ func (s *Session) HasCompose() bool { return len(s.ComposeFiles().Names()) > 0 }
 // the preview. It returns "" or the refusal (also reported through Failed).
 func (s *Session) ImportCompose(ctx context.Context, files []composefs.File, rep ComposeReport) string {
 	msg, calls := s.importLocked(ctx, files, rep)
+	if afterImportUnlock != nil {
+		afterImportUnlock()
+	}
 	// The reports run with the lock released: a report that re-enters the
-	// session (or blocks) cannot deadlock an import or an export.
+	// session (or blocks) cannot deadlock an import or an export. Each is
+	// dropped if a later import has overtaken this one (see importedProject.gen);
+	// a report already under way is not recalled.
 	calls.run()
 	return msg
 }
+
+// afterImportUnlock is a test seam: called between an import's release of the
+// lock and its first report, where a descheduled goroutine would wait.
+var afterImportUnlock func()
 
 // reportCalls are the reports an operation decided on while it held the lock,
 // in order; they are made once it has released it.
@@ -142,11 +162,21 @@ func (s *Session) importLocked(ctx context.Context, files []composefs.File, rep 
 	var calls reportCalls
 	s.imp.op.Lock()
 	defer s.imp.op.Unlock()
+	gen := s.imp.next()
+	// add queues a report that is dropped when a later import has overtaken
+	// this one by the time it would be made.
+	add := func(f func()) {
+		calls.add(func() {
+			if s.imp.current(gen) {
+				f()
+			}
+		})
+	}
 	if err := s.ComposeFiles().Import(files); err != nil {
 		// Refused before a byte was kept: the files held, and the project they
 		// were imported as, are as they were.
 		msg := err.Error()
-		calls.add(func() { rep.failed(msg) })
+		add(func() { rep.failed(msg) })
 		return msg, calls
 	}
 	// From here the store holds the new files: until their preview succeeds no
@@ -159,14 +189,14 @@ func (s *Session) importLocked(ctx context.Context, files []composefs.File, rep 
 		if over {
 			msg = fmt.Sprintf("import: the resolved document is larger than %d bytes", maxDocument)
 		}
-		calls.add(func() { rep.imported("") })
-		calls.add(func() { rep.failed(msg) })
+		add(func() { rep.imported("") })
+		add(func() { rep.failed(msg) })
 		return msg, calls
 	}
 	project := projectOf(doc)
 	s.imp.set(project)
-	calls.add(func() { rep.imported(project) })
-	calls.add(func() { rep.done(args, doc) })
+	add(func() { rep.imported(project) })
+	add(func() { rep.done(args, doc) })
 	return "", calls
 }
 
