@@ -10,10 +10,10 @@ import (
 	"github.com/go-wasmcontainers/playground/internal/composefs"
 )
 
-// R1: a refused import leaves the store (and the dashboard's imported project)
-// as they were, but the session forgets the project: the still-held project
-// can no longer be exported, and the UI was never told.
-func TestReviewRefusedImportKeepsFilesButForgetsProject(t *testing.T) {
+// R1: a refused import leaves the store, the session's project and the
+// dashboard's imported project as they were (the UI is not told of a new
+// project), and the still-held project can be exported.
+func TestReviewRefusedImportKeepsFilesAndProject(t *testing.T) {
 	var r rec
 	s := noEngine()
 	if msg := s.ImportCompose(context.Background(), demoFiles(), r.report()); msg != "" {
@@ -22,9 +22,7 @@ func TestReviewRefusedImportKeepsFilesButForgetsProject(t *testing.T) {
 	r = rec{}
 	s.ImportCompose(context.Background(), []composefs.File{{Name: "my compose.yaml", Data: []byte(demoFile)}}, r.report())
 	if len(r.imported) != 0 {
-		t.Logf("dashboard told imported=%q", r.imported)
-	} else {
-		t.Logf("dashboard NOT told: its imported project stays %q", "demo")
+		t.Errorf("a refused import reported imported=%q; the dashboard's project must stay %q", r.imported, "demo")
 	}
 	if !s.HasCompose() {
 		t.Fatal("store lost files")

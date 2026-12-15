@@ -119,13 +119,35 @@ func (s *Session) HasCompose() bool { return len(s.ComposeFiles().Names()) > 0 }
 // `wctr compose config` over them as a preview, and reports the project and
 // the preview. It returns "" or the refusal (also reported through Failed).
 func (s *Session) ImportCompose(ctx context.Context, files []composefs.File, rep ComposeReport) string {
+	msg, calls := s.importLocked(ctx, files, rep)
+	// The reports run with the lock released: a report that re-enters the
+	// session (or blocks) cannot deadlock an import or an export.
+	calls.run()
+	return msg
+}
+
+// reportCalls are the reports an operation decided on while it held the lock,
+// in order; they are made once it has released it.
+type reportCalls []func()
+
+func (c *reportCalls) add(f func()) { *c = append(*c, f) }
+
+func (c reportCalls) run() {
+	for _, f := range c {
+		f()
+	}
+}
+
+func (s *Session) importLocked(ctx context.Context, files []composefs.File, rep ComposeReport) (string, reportCalls) {
+	var calls reportCalls
 	s.imp.op.Lock()
 	defer s.imp.op.Unlock()
 	if err := s.ComposeFiles().Import(files); err != nil {
 		// Refused before a byte was kept: the files held, and the project they
 		// were imported as, are as they were.
-		rep.failed(err.Error())
-		return err.Error()
+		msg := err.Error()
+		calls.add(func() { rep.failed(msg) })
+		return msg, calls
 	}
 	// From here the store holds the new files: until their preview succeeds no
 	// project is imported.
@@ -133,28 +155,36 @@ func (s *Session) ImportCompose(ctx context.Context, files []composefs.File, rep
 	args := []string{"compose", "config"}
 	doc, errText, ok, over := s.config(ctx, args)
 	if !ok || over {
-		rep.imported("")
 		msg := "import: compose config: " + errText
 		if over {
 			msg = fmt.Sprintf("import: the resolved document is larger than %d bytes", maxDocument)
 		}
-		rep.failed(msg)
-		return msg
+		calls.add(func() { rep.imported("") })
+		calls.add(func() { rep.failed(msg) })
+		return msg, calls
 	}
 	project := projectOf(doc)
 	s.imp.set(project)
-	rep.imported(project)
-	rep.done(args, doc)
-	return ""
+	calls.add(func() { rep.imported(project) })
+	calls.add(func() { rep.done(args, doc) })
+	return "", calls
 }
 
 // ExportCompose returns the resolved compose text of the imported project. It
 // is refused, and the refusal reported, for any other project, for a name that
 // is not one, and when the store no longer holds the imported files.
 func (s *Session) ExportCompose(ctx context.Context, project string, rep ComposeReport) (string, error) {
-	fail := func(msg string) (string, error) {
-		rep.failed(msg)
-		return "", errors.New(msg)
+	doc, calls, err := s.exportLocked(ctx, project, rep)
+	// With the lock released, as in ImportCompose.
+	calls.run()
+	return doc, err
+}
+
+func (s *Session) exportLocked(ctx context.Context, project string, rep ComposeReport) (string, reportCalls, error) {
+	var calls reportCalls
+	fail := func(msg string) (string, reportCalls, error) {
+		calls.add(func() { rep.failed(msg) })
+		return "", calls, errors.New(msg)
 	}
 	if !projectName.MatchString(project) {
 		return fail("export: not a project name")
@@ -175,8 +205,8 @@ func (s *Session) ExportCompose(ctx context.Context, project string, rep Compose
 	if !ok || doc == "" {
 		return fail("export: " + errText)
 	}
-	rep.done(args, doc)
-	return doc, nil
+	calls.add(func() { rep.done(args, doc) })
+	return doc, calls, nil
 }
 
 // projectOf reads the top-level `name:` of a resolved compose document.
