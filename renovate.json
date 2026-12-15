@@ -1,0 +1,11 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["github>go-wasmcontainers/.github"],
+  "packageRules": [
+    {
+      "description": "Hold github.com/go-pkgx/bottle below v0.108.0. From v0.108.0 on its go.mod declares the module path github.com/go-zpkg/artifact (the repository was renamed to go-zpkg/artifact), so a dependent that requires it as github.com/go-pkgx/bottle fails with 'module declares its path as: github.com/go-zpkg/artifact but was required as: github.com/go-pkgx/bottle' and go mod tidy cannot run. Lift once the import path moves to github.com/go-zpkg/artifact. See go-zpkg/artifact#294.",
+      "matchPackageNames": ["github.com/go-pkgx/bottle"],
+      "allowedVersions": "<0.108.0"
+    }
+  ]
+}
