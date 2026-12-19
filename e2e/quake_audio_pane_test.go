@@ -42,6 +42,8 @@ func TestQuakeAudioPane(t *testing.T) {
 		t.Fatalf("launch: %v", err)
 	}
 	defer browser.Close()
+	// The runner's own audio clock, measured alone before the game starts.
+	audioClockControl(t, browser, 60*time.Second)
 	page, err := browser.NewPage(playwright.BrowserNewPageOptions{Viewport: &playwright.Size{Width: 1280, Height: 800}})
 	if err != nil {
 		t.Fatal(err)
@@ -339,7 +341,7 @@ func TestQuakeAudioPane(t *testing.T) {
 		}
 		// The voices stream's underrun word is always 0 (n/a): the quiet period's
 		// output is the clock against the frames rendered, read twice.
-		quiet := newSoak("chromium/pane-quiet", before)
+		quiet := newSoakRunning("chromium/pane-quiet", before)
 		quiet.note(after)
 		t.Logf("QUIET pane: 20 s with no test polling and no keys: %s", soakLine(quiet.result()))
 	}

@@ -45,10 +45,106 @@ type soundSoak struct {
 	// and never caught up. Subtracting the running minimum keeps a constant
 	// offset (the render quantum, the output buffer) out of the number.
 	minLag, deficit float64
+	// The lag is measured from base: the first reading at which the worklet had
+	// rendered more frames than at the reading before, with the page's clock
+	// moved on too (both clocks running). The frames before that are start-up
+	// (the context resuming, the first quantum), not output lost.
+	prev, base reading
+	armed      bool
+	lags       []lagSample
+	// now and lastAt: the clock the soak reads, and when the last reading was
+	// taken. Rates divide by lastAt - t0, the time the readings span, and not by
+	// the time the result is asked for.
+	now    func() time.Time
+	lastAt time.Time
 }
 
 func newSoak(lane string, r reading) *soundSoak {
-	return &soundSoak{lane: lane, t0: time.Now(), first: r, last: r, minBuf: r.Buffered, maxBuf: r.Buffered}
+	return &soundSoak{lane: lane, t0: time.Now(), first: r, last: r, prev: r, minBuf: r.Buffered, maxBuf: r.Buffered, now: time.Now}
+}
+
+// newSoakRunning is a soak whose stream is known to be rendering at r: the lag
+// is measured from r itself.
+func newSoakRunning(lane string, r reading) *soundSoak {
+	s := newSoak(lane, r)
+	s.base, s.armed = r, true
+	return s
+}
+
+// lagSample is the lag at one reading: ms is how far the page's clock is ahead
+// of the frames rendered (positive = output not rendered yet), t the page's
+// clock in ms since the base reading, wall the time the reading was taken.
+type lagSample struct {
+	T    float64
+	Wall time.Time
+	Ms   float64
+}
+
+// lagStep is a rise of the lag between two consecutive readings.
+type lagStep struct {
+	T    float64 // page clock, ms since the base, at the later reading
+	Wall time.Time
+	Ms   float64 // the rise
+}
+
+// lagSummary tells a drift from gaps: a drift is a straight line (the slope
+// accounts for the whole end value) and a gap is a step.
+type lagSummary struct {
+	N           int
+	Seconds     float64
+	StartMs     float64
+	EndMs       float64
+	SlopeMsPerS float64 // least squares over the series
+	Steps       []lagStep
+	StepsMs     float64 // the steps' total rise
+}
+
+// summarizeLag fits the series and lists every rise above stepMs between two
+// consecutive readings.
+func summarizeLag(ss []lagSample, stepMs float64) lagSummary {
+	var sum lagSummary
+	sum.N = len(ss)
+	if len(ss) == 0 {
+		return sum
+	}
+	sum.StartMs, sum.EndMs = ss[0].Ms, ss[len(ss)-1].Ms
+	sum.Seconds = (ss[len(ss)-1].T - ss[0].T) / 1000
+	var sx, sy, sxx, sxy float64
+	for i, p := range ss {
+		x := p.T / 1000
+		sx, sy, sxx, sxy = sx+x, sy+p.Ms, sxx+x*x, sxy+x*p.Ms
+		if i > 0 && p.Ms-ss[i-1].Ms > stepMs {
+			sum.Steps = append(sum.Steps, lagStep{T: p.T, Wall: p.Wall, Ms: p.Ms - ss[i-1].Ms})
+			sum.StepsMs += p.Ms - ss[i-1].Ms
+		}
+	}
+	n := float64(len(ss))
+	if d := n*sxx - sx*sx; d != 0 {
+		sum.SlopeMsPerS = (n*sxy - sx*sy) / d
+	}
+	return sum
+}
+
+// lagLine prints a summary compactly: the start and end lag, the slope and what
+// it accounts for over the series, and each step with its time (the page's
+// clock since the base, and the wall clock when known, to line it up with the
+// log).
+func lagLine(lane string, s lagSummary) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "LAG %s: %d readings over %.1f s, lag %.1f -> %.1f ms, slope %.3f ms/s (%.1f ms over the series, %.3f %%), %d steps over 10 ms totalling %.1f ms",
+		lane, s.N, s.Seconds, s.StartMs, s.EndMs, s.SlopeMsPerS, s.SlopeMsPerS*s.Seconds, s.SlopeMsPerS/10, len(s.Steps), s.StepsMs)
+	for i, st := range s.Steps {
+		if i == 40 {
+			fmt.Fprintf(&b, " ... %d more", len(s.Steps)-i)
+			break
+		}
+		fmt.Fprintf(&b, " [+%.1f s", st.T/1000)
+		if !st.Wall.IsZero() {
+			fmt.Fprintf(&b, " %s", st.Wall.UTC().Format("15:04:05.000"))
+		}
+		fmt.Fprintf(&b, " %+.1f ms]", st.Ms)
+	}
+	return b.String()
 }
 
 // lostOutputBoundMs is the deficit a voices soak may show, in ms of audio. It
@@ -63,13 +159,23 @@ const lostOutputBoundMs = 100.0
 // slow tic from a drift.
 func (s *soundSoak) note(r reading) {
 	s.last = r
-	if r.Voices && r.CtxRate > 0 && s.first.Now > 0 && r.Now >= s.first.Now {
-		// Both read in the page at one instant: the clock's frames since the first
-		// reading, less the frames the worklet rendered (wrap-safe).
-		lag := (r.Now-s.first.Now)/1000*r.CtxRate - float64(int32(r.Played-s.first.Played))
-		s.minLag = min(s.minLag, lag)
-		s.deficit = max(s.deficit, lag-s.minLag)
+	s.lastAt = s.now()
+	if r.Voices && r.CtxRate > 0 && r.Now > 0 {
+		// Arm at the first reading where the worklet has rendered frames since the
+		// reading before and the page's clock has moved: both clocks run from there.
+		if !s.armed && r.Played != s.prev.Played && r.Now > s.prev.Now && s.prev.Now > 0 {
+			s.base, s.armed = r, true
+		}
+		if s.armed && r.Now >= s.base.Now {
+			// Both read in the page at one instant: the clock's frames since the base
+			// reading, less the frames the worklet rendered (wrap-safe).
+			lag := (r.Now-s.base.Now)/1000*r.CtxRate - float64(int32(r.Played-s.base.Played))
+			s.minLag = min(s.minLag, lag)
+			s.deficit = max(s.deficit, lag-s.minLag)
+			s.lags = append(s.lags, lagSample{T: r.Now - s.base.Now, Wall: s.lastAt, Ms: lag / r.CtxRate * 1000})
+		}
 	}
+	s.prev = r
 	s.minBuf, s.maxBuf = min(s.minBuf, r.Buffered), max(s.maxBuf, r.Buffered)
 	if t := time.Since(s.t0).Seconds(); len(s.line) == 0 || t-s.line[len(s.line)-1].T >= 1 {
 		s.line = append(s.line, soakPoint{T: t, Buffered: r.Buffered, Underruns: r.Underruns - s.first.Underruns,
@@ -106,6 +212,7 @@ type soakResult struct {
 	Starved       uint32  `json:"starved"`
 	BadCommands   uint32  `json:"badCommands"`
 	BaseLatencyMs float64 `json:"baseLatencyMs"`
+	NeverRendered bool    `json:"neverRendered"` // the worklet's frame counter never moved with the page's clock
 	// Timeline is one point a second; Played over Written shows whether the
 	// worklet consumed faster than the mixer wrote (a drift) or the mixer paused
 	// (a slow tic).
@@ -113,7 +220,10 @@ type soakResult struct {
 }
 
 func (s *soundSoak) result() soakResult {
-	secs := time.Since(s.t0).Seconds()
+	secs := s.lastAt.Sub(s.t0).Seconds()
+	if s.lastAt.IsZero() {
+		secs = 0
+	}
 	res := soakResult{Lane: s.lane, Seconds: secs,
 		Underruns: s.last.Underruns - s.first.Underruns, UnderrunsAll: s.last.Underruns,
 		BufferedMin: s.minBuf, BufferedMax: s.maxBuf, Timeline: s.line}
@@ -128,6 +238,9 @@ func (s *soundSoak) result() soakResult {
 		if s.last.CtxRate > 0 {
 			res.LostMs = s.deficit / s.last.CtxRate * 1000
 		}
+		// A worklet that never moved its counter while the soak ran is not one
+		// with nothing lost: the lag was never measured.
+		res.NeverRendered = !s.armed && secs > 2
 	}
 	for _, f := range s.fps {
 		res.FPS += f / float64(len(s.fps))
@@ -144,6 +257,9 @@ func soakVerdict(r soakResult) []string {
 		if r.LostMs > lostOutputBoundMs {
 			bad = append(bad, fmt.Sprintf("the worklet lost %.0f ms of output (bound %.0f ms) in %.0f s: it rendered fewer frames than the page's clock allows (at %.1f frames a second, the mixer filling %.3f of real time)",
 				r.LostMs, lostOutputBoundMs, r.Seconds, r.FPS, r.MixRatio))
+		}
+		if r.NeverRendered {
+			bad = append(bad, fmt.Sprintf("the worklet never rendered a frame in %.0f s: the lost output was not measured", r.Seconds))
 		}
 		if r.Starved > 0 {
 			bad = append(bad, fmt.Sprintf("the mixer starved %d times (its paint buffer lacked room)", r.Starved))
@@ -203,6 +319,9 @@ func (s *soundSoak) finish(t *testing.T) {
 	t.Helper()
 	r := s.result()
 	t.Log(soakLine(r))
+	if r.Voices {
+		t.Log(lagLine(s.lane, summarizeLag(s.lags, 10)))
+	}
 	if path := os.Getenv("E2E_AUDIO_REPORT"); path != "" {
 		if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
 			line, _ := json.Marshal(r)
@@ -286,6 +405,71 @@ func TestVoicesLostOutputVerdict(t *testing.T) {
 	}
 	if got := soakLine(soakResult{Lane: "v", Voices: true}); !strings.Contains(got, "underruns n/a") || !strings.Contains(got, "ring n/a") {
 		t.Errorf("a voices line prints a count it did not measure: %q", got)
+	}
+}
+
+// The start-up is not output lost: a context that resumes 300 ms after the first
+// reading and then keeps pace has lost nothing; one that never renders is refused.
+func TestVoicesStartupIsNotLoss(t *testing.T) {
+	const rate = 48000
+	at := func(ms float64, played uint32) reading {
+		return reading{Voices: true, Now: 1000 + ms, CtxRate: rate, Played: played}
+	}
+	frames := func(ms float64) uint32 { return uint32(ms * rate / 1000) }
+	s := newSoak("voices", at(0, 0))
+	for ms := 60.0; ms <= 300; ms += 60 {
+		s.note(at(ms, 0)) // the context is resuming: the page's clock runs, the worklet's does not
+	}
+	for ms := 360.0; ms <= 5000; ms += 60 {
+		s.note(at(ms, frames(ms-300)))
+	}
+	if r := s.result(); r.LostMs > 1 || r.NeverRendered {
+		t.Errorf("a 300 ms start-up counted as %.1f ms lost (never rendered %v)", r.LostMs, r.NeverRendered)
+	}
+	n := newSoak("voices", at(0, 0))
+	n.t0 = n.t0.Add(-10 * time.Second)
+	n.note(at(60, 0))
+	if bad := soakVerdict(n.result()); len(bad) != 1 {
+		t.Errorf("a worklet that never rendered was not refused: %v", bad)
+	}
+}
+
+// The rates divide by the time the readings span, not by the time the result is
+// asked for: 60 s of frames written over 60 s of readings is 1.0, whenever
+// result() is called.
+func TestMixRatioUsesLastReading(t *testing.T) {
+	s := newSoak("x", reading{Rate: 11025})
+	s.t0 = time.Now().Add(-70 * time.Second)
+	s.now = func() time.Time { return s.t0.Add(60 * time.Second) }
+	s.note(reading{Written: 60 * 11025, Rate: 11025})
+	r := s.result()
+	if r.MixRatio < 0.99 || r.MixRatio > 1.01 || r.Seconds < 59.9 || r.Seconds > 60.1 {
+		t.Errorf("mixer ratio %.3f over %.1f s, want 1.0 over 60 s", r.MixRatio, r.Seconds)
+	}
+}
+
+// A drift is a line and a gap is a step: the summary tells them apart.
+func TestSummarizeLag(t *testing.T) {
+	var drift, gap []lagSample
+	for i := 0; i <= 100; i++ {
+		ms := float64(i) * 100
+		drift = append(drift, lagSample{T: ms, Ms: 0.5 * ms / 1000})
+		g := 0.0
+		if i >= 50 {
+			g = 40
+		}
+		gap = append(gap, lagSample{T: ms, Ms: g})
+	}
+	d := summarizeLag(drift, 10)
+	if len(d.Steps) != 0 || d.SlopeMsPerS < 0.49 || d.SlopeMsPerS > 0.51 {
+		t.Errorf("drift: %+v", d)
+	}
+	g := summarizeLag(gap, 10)
+	if len(g.Steps) != 1 || g.Steps[0].Ms != 40 || g.Steps[0].T != 5000 || g.EndMs != 40 {
+		t.Errorf("gap: %+v", g)
+	}
+	if !strings.Contains(lagLine("l", g), "+40.0 ms") {
+		t.Errorf("line: %s", lagLine("l", g))
 	}
 }
 
