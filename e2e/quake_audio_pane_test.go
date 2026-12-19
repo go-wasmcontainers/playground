@@ -42,10 +42,6 @@ func TestQuakeAudioPane(t *testing.T) {
 		t.Fatalf("launch: %v", err)
 	}
 	defer browser.Close()
-	// The runner's own audio clock: a bare worklet in a second page, running
-	// beside the pane's soak and read when it ends.
-	stopControl := startAudioClockControl(t, browser)
-	defer stopControl()
 	page, err := browser.NewPage(playwright.BrowserNewPageOptions{Viewport: &playwright.Size{Width: 1280, Height: 800}})
 	if err != nil {
 		t.Fatal(err)
