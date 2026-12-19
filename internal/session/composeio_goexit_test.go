@@ -70,6 +70,9 @@ func TestMixedGoexitPanicDeliveries(t *testing.T) {
 		{"goexit,panic,normal", []int{goexit, panics, normal}, "boom 1"},
 		{"panic,goexit,normal", []int{panics, goexit, normal}, "boom 0"},
 		{"goexit,goexit,normal", []int{goexit, goexit, normal}, nil},
+		// Two panics around a Goexit: the FIRST is raised again, not the last.
+		{"panic,goexit,panic", []int{panics, goexit, panics}, "boom 0"},
+		{"panic,panic", []int{panics, panics}, "boom 0"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
