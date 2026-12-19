@@ -227,8 +227,8 @@ github.com/go-wasmcontainers/dashboard v0.17.4 h1:rF1L2mBxJyH06DJeAu5+6gjktwwzDb
 github.com/go-wasmcontainers/dashboard v0.17.4/go.mod h1:QDIYZynuXfvFcUg/QCkcKRfKoPVIjgoh6wSz+NVu41I=
 github.com/go-wasmcontainers/engine v0.52.3 h1:frRjyFVi5E4moJ5KflaT7OezO8OdKXKssVHkj3Gg/8Q=
 github.com/go-wasmcontainers/engine v0.52.3/go.mod h1:/UVAPxOThOxnSakHNCpyLAP1aO1X107CbEIxfHU1Zrk=
-github.com/go-wasmcontainers/gpu v0.28.1 h1:3bY7cDBG85G+6QF+7WC5ehYuDtW6RJVn2B/nEkb1Hlc=
-github.com/go-wasmcontainers/gpu v0.28.1/go.mod h1:DzbcVkXF6kEkdW/NNBSIPGhKMtWCwfhw1JE5LRml1nM=
+github.com/go-wasmcontainers/gpu v0.28.2 h1:UKjFQ+CgxDgJfg9qcqXzspjuuYJ6t721eiCHUZqgFpQ=
+github.com/go-wasmcontainers/gpu v0.28.2/go.mod h1:DzbcVkXF6kEkdW/NNBSIPGhKMtWCwfhw1JE5LRml1nM=
 github.com/go-wasmcontainers/llm v0.5.1 h1:1ZiAkXeNeeGpV//OOQHvhQyDZKJHa5dBXMJCeYpALlI=
 github.com/go-wasmcontainers/llm v0.5.1/go.mod h1:zh/jb7OxlfAVm2KqYQ+r6Q2RqqzIKfjqdOHlRwUNgCk=
 github.com/go-wasmcontainers/relay v0.4.5 h1:9p35allBMivu2iAWHQ6De1wOfDjnDWpc+OTiJspXkks=
