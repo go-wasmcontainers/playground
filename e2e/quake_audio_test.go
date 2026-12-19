@@ -101,7 +101,9 @@ func ticTail(out string) string {
 const signalFloor = 1e-3
 
 // requireSignal samples the worklet's RMS every 150 ms for seconds and fails
-// unless EVERY window of 5 s holds a reading above signalFloor. Quake's
+// unless EVERY window of 5 s holds a reading above signalFloor. It keeps one
+// peak per window, so it sees a mixer gone silent, not a gap of a few hundred
+// ms inside a window: lost output is the soak's deficit (soundSoak). Quake's
 // ambient sounds loop (go-quake1/engine v0.26.0, snd_mix.c S_PaintChannels:
 // at the end of a looping channel pos = loopstart); before that they played
 // once and the mixer went to exact silence at about 25 s of mix. A test that
@@ -365,8 +367,8 @@ func TestQuakeAudio(t *testing.T) {
 	time.Sleep(2 * time.Second)
 	last := a.streams()[0]
 	rate := a.contextRate()
-	t.Logf("quake stream: context %.0f Hz, %d frames played in 2 s (about %.0f expected), heartbeat %d -> %d, underruns %d, buffered %d",
-		rate, last.Played-first.Played, 2*rate, first.Heartbeat, last.Heartbeat, last.Underruns, last.Buffered)
+	t.Logf("quake stream: context %.0f Hz, %d frames played in 2 s (about %.0f expected), heartbeat %d -> %d, underruns n/a, ring n/a (voices stream)",
+		rate, last.Played-first.Played, 2*rate, first.Heartbeat, last.Heartbeat)
 	if got := float64(last.Played - first.Played); got < rate {
 		t.Errorf("quake played %.0f frames in 2 s, want at least half of %.0f", got, 2*rate)
 	}
@@ -402,17 +404,41 @@ func TestQuakeAudio(t *testing.T) {
 
 	// 5. A game that stalls on demand (go-quake1/engine v0.56.0 --stall-ms: 250 ms
 	// every 60 frames, far past the 100 ms the stream's queue could carry). The
-	// mixer is in the worklet: it must keep painting, with no underrun and no dip
-	// of the signal, while the game is held.
+	// mixer is in the worklet: it must keep rendering while the game is held. A
+	// voices stream's underrun word is always 0, so what is checked is the output
+	// lost: the frames the worklet rendered against the page's clock, read at the
+	// same instant (soundSoak), with the mixer's starved and bad-command counters.
+	// requireSignal checks that the sound does not go silent over 5 s windows; it
+	// cannot see a 250 ms gap, which the deficit does.
 	a.must("wctr run -d --name qstall --gpu --audio -m 512m quake --map e1m1 --stall-ms 250 --stall-every 60 --slowtics 300", 0)
 	a.until("the page got no voices stream from the stalling quake", `() => window.__wctrAudio && window.__wctrAudio.stats().some((s) => s.attached && s.voices)`, 90*time.Second)
 	a.until("the stalling quake's mixer painted nothing", `() => window.__wctrAudio.stats().some((s) => s.painted > 0)`, 30*time.Second)
-	watchUnderruns(t, a.page)
-	base := a.streams()[0]
-	requireSignal(t, "quake with stalls", 30, func() float64 { return a.streams()[0].Rms })
-	end := a.streams()[0]
-	if evs := takeUnderruns(t, a.page); len(evs) != 0 || end.Underruns != base.Underruns {
-		t.Errorf("the worklet underran %d times (%d -> %d) while the game stalled 250 ms every 60 frames: the mixer must not depend on the game's pace", len(evs), base.Underruns, end.Underruns)
+	stall := newSoak("chromium/quake-stall", a.streams()[0])
+	requireSignal(t, "quake with stalls", 30, func() float64 {
+		r := a.streams()[0]
+		stall.note(r)
+		return r.Rms
+	})
+	stall.finish(t)
+	// Planted negative in the browser: the context suspended for 250 ms stops the
+	// audio thread (played stands still) while the page's clock runs on. The same
+	// measure must call it lost output.
+	neg := newSoak("chromium/quake-suspended-250ms", a.streams()[0])
+	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(60 * time.Millisecond) {
+		neg.note(a.streams()[0])
+	}
+	if _, err := a.page.Evaluate(`() => window.__wctrAudio.suspendFor(250)`); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(60 * time.Millisecond) {
+		neg.note(a.streams()[0])
+	}
+	nr := neg.result()
+	t.Log("planted negative: " + soakLine(nr))
+	if bad := soakVerdict(nr); len(bad) == 0 {
+		t.Errorf("the context was suspended for 250 ms and the measure saw %.1f ms lost (bound %.0f): it cannot fail on lost output", nr.LostMs, lostOutputBoundMs)
+	} else {
+		t.Logf("planted negative refused as it should be: %v", bad)
 	}
 	a.must("wctr rm -f qstall", 0)
 }

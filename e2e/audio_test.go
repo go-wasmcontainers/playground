@@ -42,21 +42,29 @@ const (
 
 // reading is one stream's __wctrAudio.stats() entry.
 type reading struct {
-	Stream    int     `json:"stream"`
-	Container string  `json:"container"`
-	Context   string  `json:"context"`
-	Attached  bool    `json:"attached"`
-	Played    uint32  `json:"played"`
-	Underruns uint32  `json:"underruns"`
-	Heartbeat uint32  `json:"heartbeat"`
-	Buffered  uint32  `json:"buffered"`
-	Written   uint32  `json:"written"` // the ring's write position, in frames
-	Rate      float64 `json:"sampleRate"`
-	Rms       float64 `json:"rms"`
-	RmsDb     float64 `json:"rmsDb"`
-	PeakBin   int     `json:"peakBin"`
-	PeakHz    float64 `json:"peakHz"`
-	BinHz     float64 `json:"binHz"`
+	Stream    int    `json:"stream"`
+	Container string `json:"container"`
+	Context   string `json:"context"`
+	Attached  bool   `json:"attached"`
+	Played    uint32 `json:"played"`
+	Underruns uint32 `json:"underruns"`
+	Heartbeat uint32 `json:"heartbeat"`
+	Buffered  uint32 `json:"buffered"`
+	Written   uint32 `json:"written"` // the ring's write position, in frames
+	// A voices stream (Quake): Underruns is always 0 and Buffered 0 by construction;
+	// the rest is read at one instant with Now, the page's monotonic clock (ms).
+	Voices      bool    `json:"voices"`
+	Starved     uint32  `json:"starved"`
+	BadCommands uint32  `json:"badCommands"`
+	Now         float64 `json:"now"`
+	CtxRate     float64 `json:"ctxRate"` // the context's rate: what Played counts at
+	BaseLatency float64 `json:"baseLatency"`
+	Rate        float64 `json:"sampleRate"`
+	Rms         float64 `json:"rms"`
+	RmsDb       float64 `json:"rmsDb"`
+	PeakBin     int     `json:"peakBin"`
+	PeakHz      float64 `json:"peakHz"`
+	BinHz       float64 `json:"binHz"`
 }
 
 // window is what two readings 2 s apart say.
