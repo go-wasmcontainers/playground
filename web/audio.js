@@ -359,9 +359,24 @@ window.wctrAudio = (() => {
       const rms = Math.sqrt(sum / b.length);
       return { rms, rmsDb: rms > 0 ? Math.max(-200, 20 * Math.log10(rms)) : -200 };
     },
+    // Suspend the context for ms, then resume it: the audio thread stops rendering
+    // (played and the heartbeat stand still) while the page's clock runs on. A
+    // test hook, like the others here: the e2e's planted negative for lost output.
+    async suspendFor(ms) {
+      if (!ctx) return false;
+      await ctx.suspend();
+      await new Promise((r) => setTimeout(r, ms));
+      await ctx.resume();
+      return true;
+    },
     stats() {
       return Array.from(streams.values()).map((s) => {
+        // now is the page's monotonic clock, read at the instant of the counters:
+        // it does not stop with the audio thread (the context's currentTime does,
+        // so it cannot tell a stopped thread from a stopped clock).
+        const now = performance.now();
         const o = {
+          now, ctxRate: ctx ? ctx.sampleRate : 0, baseLatency: ctx ? ctx.baseLatency || 0 : 0,
           stream: s.id, container: s.container, context: ctx ? ctx.state : "none", attached: !!s.node,
           sampleRate: s.rate, channels: s.ch, capacityFrames: s.cap,
           played: Atomics.load(s.hdr, 3) >>> 0, underruns: Atomics.load(s.hdr, 2) >>> 0,

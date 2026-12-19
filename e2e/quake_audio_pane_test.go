@@ -106,9 +106,11 @@ func TestQuakeAudioPane(t *testing.T) {
 	})
 	_, _, _ = box, dpr, page
 	testStart := time.Now() // the game has been playing since about now
-	// What the user hears is the underruns: counted from here to the end.
+	// What the user hears is the output lost (a voices stream counts no underruns:
+	// its word is always 0), measured from here to the end as the frames rendered
+	// against the page's clock.
 	sk := newSoak("chromium/pane", streamReading(t, page))
-	watchUnderruns(t, page) // the page's underruns, with their wall-clock times
+	watchUnderruns(t, page) // the page's underrun word: always 0 for this voices stream, kept for ring streams
 	var engineWorker, gpuHostWorker playwright.Worker
 	for _, w := range page.Workers() {
 		switch {
@@ -335,7 +337,11 @@ func TestQuakeAudioPane(t *testing.T) {
 		if _, err := browser.StopTracing(); err != nil {
 			t.Errorf("stop tracing: %v", err)
 		}
-		t.Logf("QUIET pane: 20 s with no test polling and no keys: %d underruns (the soak above, with them: %d in %.0f s)", after.Underruns-before.Underruns, sk.result().Underruns, sk.result().Seconds)
+		// The voices stream's underrun word is always 0 (n/a): the quiet period's
+		// output is the clock against the frames rendered, read twice.
+		quiet := newSoak("chromium/pane-quiet", before)
+		quiet.note(after)
+		t.Logf("QUIET pane: 20 s with no test polling and no keys: %s", soakLine(quiet.result()))
 	}
 	hb := func() float64 {
 		v, _ := page.Evaluate(`() => { const s = window.__wctrAudio.stats()[0]; return s ? s.heartbeat : -1; }`)
