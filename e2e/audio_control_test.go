@@ -10,11 +10,13 @@ import (
 	"github.com/mxschmitt/playwright-go"
 )
 
-// controlScript runs in a blank page: a bare AudioWorklet that does nothing but
-// report currentFrame (AudioWorkletGlobalScope), connected to the destination,
-// with no game, no mixer and no WebGPU. The page stamps each report with
-// performance.now() on arrival, so the lag is the page's clock against the
-// frames the audio thread rendered: the runner's own drift, and its own gaps.
+// controlScript runs in a page served from a potentially trustworthy origin
+// (http://localhost, where audioWorklet exists): a bare AudioWorklet that does
+// nothing but report currentFrame (AudioWorkletGlobalScope), connected to the
+// destination, with no game, no mixer and no WebGPU. The page stamps each report
+// with performance.now() and Date.now() on arrival, so the lag is the page's
+// clock against the frames the audio thread rendered: the runner's own drift,
+// and its own gaps.
 const controlScript = `async () => {
   window.__ctl = [];
   const ctx = new AudioContext();
@@ -23,56 +25,80 @@ const controlScript = `async () => {
     'process(){ if ((this.n++ % 16) === 0) this.port.postMessage(currentFrame); return true; }});';
   await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([src], {type: 'text/javascript'})));
   const node = new AudioWorkletNode(ctx, 'ctl');
-  node.port.onmessage = (e) => window.__ctl.push([performance.now(), e.data]);
+  node.port.onmessage = (e) => window.__ctl.push([performance.now(), e.data, Date.now()]);
   node.connect(ctx.destination);
   await ctx.resume();
-  window.__ctlRate = ctx.sampleRate;
-  window.__ctlState = ctx.state;
   return [ctx.sampleRate, ctx.state, ctx.baseLatency];
 }`
 
-// audioClockControl measures, in the same job on the same runner, what a
-// worklet that does nothing loses against the page's clock over d. It asserts
-// nothing yet: it is the control the pane's lost output is read against.
-func audioClockControl(t *testing.T, browser playwright.Browser, d time.Duration) {
+// startAudioClockControl starts, in the same browser on the same runner, a
+// worklet that does nothing, and returns the function that stops it and logs
+// what it lost against the page's clock. It runs beside the pane's soak and
+// asserts nothing: it is the control the pane's lost output is read against.
+func startAudioClockControl(t *testing.T, browser playwright.Browser) (stop func()) {
 	t.Helper()
+	none := func() {}
 	page, err := browser.NewPage()
 	if err != nil {
-		t.Fatal(err)
+		t.Logf("SOUND-CONTROL: no page: %v", err)
+		return none
 	}
-	defer page.Close()
-	if err := page.SetContent(`<button id="go">go</button>`); err != nil {
-		t.Fatal(err)
+	// http://localhost is a secure context; about:blank is not (no audioWorklet).
+	if err := page.Route("**/ctl.html", func(r playwright.Route) {
+		ct := "text/html"
+		_ = r.Fulfill(playwright.RouteFulfillOptions{Body: `<button id="go">go</button>`, ContentType: &ct})
+	}); err != nil {
+		t.Logf("SOUND-CONTROL: route: %v", err)
+		page.Close()
+		return none
+	}
+	if _, err := page.Goto("http://localhost/ctl.html"); err != nil {
+		t.Logf("SOUND-CONTROL: goto: %v", err)
+		page.Close()
+		return none
 	}
 	// A trusted click: the autoplay policy lets the context run after it.
 	if err := page.Click("#go"); err != nil {
-		t.Fatal(err)
+		t.Logf("SOUND-CONTROL: click: %v", err)
+		page.Close()
+		return none
 	}
 	v, err := page.Evaluate(controlScript)
 	if err != nil {
 		t.Logf("SOUND-CONTROL: the bare worklet did not start: %v", err)
-		return
+		page.Close()
+		return none
 	}
 	info, _ := v.([]interface{})
-	time.Sleep(d)
-	raw, err := page.Evaluate(`() => window.__ctl`)
-	if err != nil {
-		t.Logf("SOUND-CONTROL: reading the frames failed: %v", err)
-		return
+	return func() {
+		defer page.Close()
+		raw, err := page.Evaluate(`() => window.__ctl`)
+		if err != nil {
+			t.Logf("SOUND-CONTROL: reading the frames failed: %v", err)
+			return
+		}
+		b, _ := json.Marshal(raw)
+		var rows [][3]float64
+		if json.Unmarshal(b, &rows) != nil || len(rows) < 2 || len(info) < 1 {
+			t.Logf("SOUND-CONTROL: %d reports from the bare worklet (context %v)", len(rows), info)
+			return
+		}
+		rate, _ := info[0].(float64)
+		if rate <= 0 {
+			return
+		}
+		ss := controlSeries(rows, rate)
+		t.Logf("SOUND-CONTROL %v: %d reports", info, len(rows))
+		t.Log(lagLine("bare worklet", summarizeLag(ss, 10)))
+		t.Logf("SOUND-CONTROL lost %.1f ms", controlLost(ss))
 	}
-	b, _ := json.Marshal(raw)
-	var rows [][2]float64
-	if json.Unmarshal(b, &rows) != nil || len(rows) < 2 {
-		t.Logf("SOUND-CONTROL: %d reports from the bare worklet (context %v)", len(rows), info)
-		return
-	}
-	rate, _ := info[0].(float64)
-	if rate <= 0 {
-		return
-	}
-	// Armed at the first report after the frame counter moved: both clocks run.
+}
+
+// controlSeries arms at the first report after the frame counter moved (both
+// clocks run) and returns the lag series from there.
+func controlSeries(rows [][3]float64, rate float64) []lagSample {
 	var ss []lagSample
-	var base [2]float64
+	var base [3]float64
 	armed := false
 	for i := 1; i < len(rows); i++ {
 		if !armed && rows[i][1] != rows[i-1][1] && rows[i][0] > rows[i-1][0] {
@@ -80,9 +106,38 @@ func audioClockControl(t *testing.T, browser playwright.Browser, d time.Duration
 		}
 		if armed {
 			lag := (rows[i][0]-base[0])/1000*rate - (rows[i][1] - base[1])
-			ss = append(ss, lagSample{T: rows[i][0] - base[0], Ms: lag / rate * 1000})
+			ss = append(ss, lagSample{T: rows[i][0] - base[0], Wall: time.UnixMilli(int64(rows[i][2])), Ms: lag / rate * 1000})
 		}
 	}
-	t.Logf("SOUND-CONTROL %v: %d reports over %.0f s", info, len(rows), d.Seconds())
-	t.Log(lagLine("bare worklet", summarizeLag(ss, 10)))
+	return ss
+}
+
+// controlLost is the largest rise of the lag above its running minimum: the
+// same figure the soak calls lost output.
+func controlLost(ss []lagSample) float64 {
+	var lo, worst float64
+	for _, p := range ss {
+		lo = min(lo, p.Ms)
+		worst = max(worst, p.Ms-lo)
+	}
+	return worst
+}
+
+func TestControlSeries(t *testing.T) {
+	// 1 s of reports every 10 ms, the counter 20 ms behind from 500 ms on.
+	var rows [][3]float64
+	for ms := 0.0; ms <= 1000; ms += 10 {
+		frames := ms * 48
+		if ms >= 500 {
+			frames -= 20 * 48
+		}
+		rows = append(rows, [3]float64{ms, frames, 1.7e12 + ms})
+	}
+	ss := controlSeries(rows, 48000)
+	if got := controlLost(ss); got < 19 || got > 21 {
+		t.Errorf("a 20 ms gap measured %.1f ms", got)
+	}
+	if st := summarizeLag(ss, 10).Steps; len(st) != 1 || st[0].Wall.IsZero() {
+		t.Errorf("steps %v, want one with a wall time", st)
+	}
 }

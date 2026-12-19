@@ -52,6 +52,9 @@ type soundSoak struct {
 	prev, base reading
 	armed      bool
 	lags       []lagSample
+	// oldMinLag and oldDeficit are the previous rule, kept only to report: the
+	// lag measured from the first reading, start-up included. Not asserted.
+	oldMinLag, oldDeficit float64
 	// now and lastAt: the clock the soak reads, and when the last reading was
 	// taken. Rates divide by lastAt - t0, the time the readings span, and not by
 	// the time the result is asked for.
@@ -142,6 +145,9 @@ func lagLine(lane string, s lagSummary) string {
 		if !st.Wall.IsZero() {
 			fmt.Fprintf(&b, " %s", st.Wall.UTC().Format("15:04:05.000"))
 		}
+		if !st.Wall.IsZero() {
+			fmt.Fprintf(&b, " @%d", st.Wall.UnixMilli())
+		}
 		fmt.Fprintf(&b, " %+.1f ms]", st.Ms)
 	}
 	return b.String()
@@ -161,6 +167,9 @@ func (s *soundSoak) note(r reading) {
 	s.last = r
 	s.lastAt = s.now()
 	if r.Voices && r.CtxRate > 0 && r.Now > 0 {
+		old := (r.Now-s.first.Now)/1000*r.CtxRate - float64(int32(r.Played-s.first.Played))
+		s.oldMinLag = min(s.oldMinLag, old)
+		s.oldDeficit = max(s.oldDeficit, old-s.oldMinLag)
 		// Arm at the first reading where the worklet has rendered frames since the
 		// reading before and the page's clock has moved: both clocks run from there.
 		if !s.armed && r.Played != s.prev.Played && r.Now > s.prev.Now && s.prev.Now > 0 {
@@ -209,6 +218,7 @@ type soakResult struct {
 	// largest deficit, Starved and BadCommands the growth of the mixer's counters.
 	Voices        bool    `json:"voices"`
 	LostMs        float64 `json:"lostMs"`
+	OldRuleLostMs float64 `json:"oldRuleLostMs"` // the same, with the window opened at the first reading (reported, not asserted)
 	Starved       uint32  `json:"starved"`
 	BadCommands   uint32  `json:"badCommands"`
 	BaseLatencyMs float64 `json:"baseLatencyMs"`
@@ -237,6 +247,7 @@ func (s *soundSoak) result() soakResult {
 		res.BaseLatencyMs = s.last.BaseLatency * 1000
 		if s.last.CtxRate > 0 {
 			res.LostMs = s.deficit / s.last.CtxRate * 1000
+			res.OldRuleLostMs = s.oldDeficit / s.last.CtxRate * 1000
 		}
 		// A worklet that never moved its counter while the soak ran is not one
 		// with nothing lost: the lag was never measured.
@@ -338,8 +349,8 @@ func (s *soundSoak) finish(t *testing.T) {
 // and no ring fill (both are n/a, not 0: 0 would read as a measurement).
 func soakLine(r soakResult) string {
 	if r.Voices {
-		return fmt.Sprintf("SOUND %s: %.0f s, game %.1f fps, mixer %.3f of real time, underruns n/a, ring n/a, lost %.1f ms (bound %.0f), starved %d, bad commands %d, base latency %.1f ms",
-			r.Lane, r.Seconds, r.FPS, r.MixRatio, r.LostMs, lostOutputBoundMs, r.Starved, r.BadCommands, r.BaseLatencyMs)
+		return fmt.Sprintf("SOUND %s: %.0f s, game %.1f fps, mixer %.3f of real time, underruns n/a, ring n/a, lost %.1f ms (bound %.0f; old opening rule %.1f ms), starved %d, bad commands %d, base latency %.1f ms",
+			r.Lane, r.Seconds, r.FPS, r.MixRatio, r.LostMs, lostOutputBoundMs, r.OldRuleLostMs, r.Starved, r.BadCommands, r.BaseLatencyMs)
 	}
 	return fmt.Sprintf("SOUND %s: %.0f s, game %.1f fps, mixer %.3f of real time, underruns %d (%d since the stream opened), ring %d..%d frames",
 		r.Lane, r.Seconds, r.FPS, r.MixRatio, r.Underruns, r.UnderrunsAll, r.BufferedMin, r.BufferedMax)
@@ -425,6 +436,8 @@ func TestVoicesStartupIsNotLoss(t *testing.T) {
 	}
 	if r := s.result(); r.LostMs > 1 || r.NeverRendered {
 		t.Errorf("a 300 ms start-up counted as %.1f ms lost (never rendered %v)", r.LostMs, r.NeverRendered)
+	} else if r.OldRuleLostMs < 290 || r.OldRuleLostMs > 310 {
+		t.Errorf("the old opening rule should count the 300 ms start-up as loss: %.1f ms", r.OldRuleLostMs)
 	}
 	n := newSoak("voices", at(0, 0))
 	n.t0 = n.t0.Add(-10 * time.Second)
