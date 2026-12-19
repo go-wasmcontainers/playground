@@ -83,8 +83,18 @@ func startAudioClockControl(t *testing.T, browser playwright.Browser) (stop func
 			t.Logf("SOUND-CONTROL: %d reports from the bare worklet (context %v)", len(rows), info)
 			return
 		}
-		rate, _ := info[0].(float64)
+		// playwright-go may decode a whole number as an int: read either.
+		var rate float64
+		switch n := info[0].(type) {
+		case float64:
+			rate = n
+		case int:
+			rate = float64(n)
+		case int64:
+			rate = float64(n)
+		}
 		if rate <= 0 {
+			t.Logf("SOUND-CONTROL: no sample rate in %v (%T)", info, info[0])
 			return
 		}
 		ss := controlSeries(rows, rate)
