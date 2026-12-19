@@ -19,6 +19,10 @@ var projectName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // ComposeReport is where the outcome of a compose import or export goes (the
 // dashboard's Topology viewmodel, on the page). Every field may be nil.
+//
+// Each callback must return promptly and must not block waiting on something
+// that may not come: reports are delivered one at a time, in order, so one that
+// never returns holds up every later report, those of a newer import included.
 type ComposeReport struct {
 	// Imported names the project the current import loaded ("" when the files
 	// name none or do not load).
@@ -80,6 +84,15 @@ type queuedReport struct {
 	guarded bool
 }
 
+// deliver queues calls and, if no delivery is under way, becomes the deliverer.
+//
+// Contract for a report: it must RETURN, and promptly. Reports are delivered by
+// one goroutine, in order, and that order is what keeps the view from hearing a
+// stale report last, so a report that blocks holds up every report queued
+// behind it, including those of a newer import. Nothing bounds a report: a
+// timeout would have to abandon a report that is still running, and the view
+// could then hear it AFTER a later one, which is the very thing the single
+// deliverer prevents. (A report may panic or call runtime.Goexit; see below.)
 func (p *importedProject) deliver(calls reportCalls) {
 	p.qmu.Lock()
 	p.queue = append(p.queue, calls...)
@@ -88,25 +101,48 @@ func (p *importedProject) deliver(calls reportCalls) {
 		return
 	}
 	p.draining = true
+	p.qmu.Unlock()
 	// A report that panics must neither leave delivery stuck nor strand the
 	// reports queued behind it: each runs on its own, the rest are still made,
 	// and the first panic is raised again, in this goroutine, once the queue is
 	// empty.
-	var panicked any
-	var didPanic bool
+	var st drainState
+	defer func() {
+		if st.didPanic {
+			panic(st.panicked)
+		}
+	}()
+	p.drain(&st)
+}
+
+// drainState remembers the first panic of a delivery.
+type drainState struct {
+	panicked any
+	didPanic bool
+}
+
+// drain makes the queued reports until the queue is empty, then ends the
+// delivery (draining = false). A report that calls runtime.Goexit is not a
+// panic, so recover does not see it and the goroutine unwinds through here: the
+// deferred call below then drains what is left (qmu is not held while a report
+// runs) before the goroutine ends, so the reports queued behind it are made, in
+// order, and delivery is reset on every exit path.
+func (p *importedProject) drain(st *drainState) {
+	finished := false
+	defer func() {
+		if !finished {
+			p.drain(st)
+		}
+	}()
 	run := func(f func()) {
 		defer func() {
-			if r := recover(); r != nil && !didPanic {
-				panicked, didPanic = r, true
+			if r := recover(); r != nil && !st.didPanic {
+				st.panicked, st.didPanic = r, true
 			}
 		}()
 		f()
 	}
-	defer func() {
-		if didPanic {
-			panic(panicked)
-		}
-	}()
+	p.qmu.Lock()
 	for len(p.queue) > 0 {
 		q := p.queue[0]
 		p.queue[0] = queuedReport{}
@@ -119,6 +155,7 @@ func (p *importedProject) deliver(calls reportCalls) {
 	}
 	p.draining = false
 	p.qmu.Unlock()
+	finished = true
 }
 
 func (p *importedProject) next() uint64 { p.mu.Lock(); defer p.mu.Unlock(); p.gen++; return p.gen }
