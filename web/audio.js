@@ -284,8 +284,8 @@ window.wctrAudio = (() => {
     s.node = new AudioWorkletNode(c, v.voices ? "wasmbox-voices" : "wasmbox-ring", {
       numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
       processorOptions: v.voices
-        ? { ctl: v.ctl, bank: v.bank, aheadFrames: v.ahead, mixRate: v.rate }
-        : { sab: v.sab, sampleRate: v.rate, channels: v.ch, capacityFrames: v.cap },
+        ? { ctl: v.ctl, bank: v.bank, aheadFrames: v.ahead, mixRate: v.rate, probe: window.__wctrAudioProbe && window.__wctrAudioProbe.sab }
+        : { sab: v.sab, sampleRate: v.rate, channels: v.ch, capacityFrames: v.cap, probe: window.__wctrAudioProbe && window.__wctrAudioProbe.sab },
     });
     s.node.connect(row.gain);
     // The test tap, before the gains: what the worklet produced.

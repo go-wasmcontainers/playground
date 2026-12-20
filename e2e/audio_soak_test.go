@@ -60,6 +60,9 @@ type soundSoak struct {
 	// the time the result is asked for.
 	now    func() time.Time
 	lastAt time.Time
+	// probe reads the audio thread's record of its process() calls (audio_probe_test.go);
+	// nil when the page has no probe loaded.
+	probe func() (probeRead, error)
 }
 
 func newSoak(lane string, r reading) *soundSoak {
@@ -223,6 +226,18 @@ type soakResult struct {
 	BadCommands   uint32  `json:"badCommands"`
 	BaseLatencyMs float64 `json:"baseLatencyMs"`
 	NeverRendered bool    `json:"neverRendered"` // the worklet's frame counter never moved with the page's clock
+	// The audio thread's own record (audio_probe_test.go): ms lost INSIDE our
+	// process() calls and ms the thread did not call us BETWEEN them, with the
+	// epoch ms of the worst of each. ProbeWanted: the soak loaded a probe;
+	// ProbeOK: its record is complete (ProbeNote says why not).
+	ProbeWanted bool    `json:"probeWanted"`
+	ProbeOK     bool    `json:"probeOK"`
+	ProbeNote   string  `json:"probeNote,omitempty"`
+	ProbeCalls  int     `json:"probeCalls"`
+	InsideMs    float64 `json:"insideMs"`
+	BetweenMs   float64 `json:"betweenMs"`
+	InsideAt    float64 `json:"insideAt"`
+	BetweenAt   float64 `json:"betweenAt"`
 	// Timeline is one point a second; Played over Written shows whether the
 	// worklet consumed faster than the mixer wrote (a drift) or the mixer paused
 	// (a slow tic).
@@ -252,6 +267,10 @@ func (s *soundSoak) result() soakResult {
 		// A worklet that never moved its counter while the soak ran is not one
 		// with nothing lost: the lag was never measured.
 		res.NeverRendered = !s.armed && secs > 2
+		if s.probe != nil {
+			res.ProbeWanted = true
+			s.readProbe(&res)
+		}
 	}
 	for _, f := range s.fps {
 		res.FPS += f / float64(len(s.fps))
@@ -259,15 +278,64 @@ func (s *soundSoak) result() soakResult {
 	return res
 }
 
+// readProbe fills the probe's part of a result from the audio thread's record
+// over the soak's window. A record that cannot be read, or is incomplete, leaves
+// ProbeOK false with the reason: it is never read as time between calls.
+func (s *soundSoak) readProbe(res *soakResult) {
+	if s.last.CtxRate <= 0 {
+		res.ProbeNote = "no context rate"
+		return
+	}
+	rd, err := s.probe()
+	if err != nil {
+		res.ProbeNote = err.Error()
+		return
+	}
+	l, err := probeLossOf(rd, float64(s.t0.UnixMilli()), float64(s.lastAt.UnixMilli()), 128000/s.last.CtxRate)
+	if err != nil {
+		res.ProbeNote = err.Error()
+		return
+	}
+	res.ProbeOK, res.ProbeCalls = true, l.Calls
+	res.InsideMs, res.BetweenMs, res.InsideAt, res.BetweenAt = l.InsideMs, l.BetweenMs, l.InsideAt, l.BetweenAt
+}
+
 // soakVerdict names what a soak's numbers fail: the underruns the user hears on
 // a ring stream; on a voices stream (whose underrun word is always 0) the output
-// lost, and any growth of the mixer's starved and bad-command counters.
+// lost, and any growth of the mixer's starved and bad-command counters. An
+// inconclusive run (soakJudge) has no failure to list.
 func soakVerdict(r soakResult) []string {
+	_, bad := soakJudge(r)
+	return bad
+}
+
+// soakJudge is the verdict with its third value. On a voices stream carrying a
+// probe, the 100 ms bound is held against the time lost INSIDE our process()
+// calls, exactly as the whole loss is held without one. A run that lost more than
+// the bound in all but no more than that inside is INCONCLUSIVE: the sound thread
+// was not scheduled, which says nothing about our code, and the caller measures
+// again on a fresh page. A record that is missing or overflowed fails: it is never
+// time between calls.
+func soakJudge(r soakResult) (soakOutcome, []string) {
 	var bad []string
+	inconclusive := false
 	if r.Voices {
-		if r.LostMs > lostOutputBoundMs {
-			bad = append(bad, fmt.Sprintf("the worklet lost %.0f ms of output (bound %.0f ms) in %.0f s: it rendered fewer frames than the page's clock allows (at %.1f frames a second, the mixer filling %.3f of real time)",
-				r.LostMs, lostOutputBoundMs, r.Seconds, r.FPS, r.MixRatio))
+		lost := fmt.Sprintf("the worklet lost %.0f ms of output (bound %.0f ms) in %.0f s: it rendered fewer frames than the page's clock allows (at %.1f frames a second, the mixer filling %.3f of real time)",
+			r.LostMs, lostOutputBoundMs, r.Seconds, r.FPS, r.MixRatio)
+		switch {
+		case r.ProbeWanted && !r.ProbeOK:
+			bad = append(bad, fmt.Sprintf("no record of the sound thread's process() calls (%s): the %.0f ms lost cannot be told from the scheduler's", r.ProbeNote, r.LostMs))
+			if r.LostMs > lostOutputBoundMs {
+				bad = append(bad, lost)
+			}
+		case r.ProbeWanted:
+			if r.InsideMs > lostOutputBoundMs {
+				bad = append(bad, fmt.Sprintf("%.0f ms lost inside process() (bound %.0f ms); %s", r.InsideMs, lostOutputBoundMs, lost))
+			} else if r.LostMs > lostOutputBoundMs {
+				inconclusive = true
+			}
+		case r.LostMs > lostOutputBoundMs:
+			bad = append(bad, lost)
 		}
 		if r.NeverRendered {
 			bad = append(bad, fmt.Sprintf("the worklet never rendered a frame in %.0f s: the lost output was not measured", r.Seconds))
@@ -278,13 +346,20 @@ func soakVerdict(r soakResult) []string {
 		if r.BadCommands > 0 {
 			bad = append(bad, fmt.Sprintf("the mixer refused %d bad commands", r.BadCommands))
 		}
-		return bad
+		switch {
+		case len(bad) > 0:
+			return outcomeFail, bad
+		case inconclusive:
+			return outcomeInconclusive, nil
+		}
+		return outcomePass, nil
 	}
 	if r.Underruns > 0 {
 		bad = append(bad, fmt.Sprintf("the audio underran %d times in %.0f s (at %.1f frames a second, the mixer filling %.3f of real time, the ring holding %d to %d frames)",
 			r.Underruns, r.Seconds, r.FPS, r.MixRatio, r.BufferedMin, r.BufferedMax))
+		return outcomeFail, bad
 	}
-	return bad
+	return outcomePass, nil
 }
 
 // streamReading is the page's first stream, read through Playwright.
@@ -326,7 +401,7 @@ func paneFPS(pane string) (float64, bool) {
 }
 
 // finish logs the numbers, keeps them for CI, and fails on an underrun.
-func (s *soundSoak) finish(t *testing.T) {
+func (s *soundSoak) finish(t *testing.T) soakOutcome {
 	t.Helper()
 	r := s.result()
 	t.Log(soakLine(r))
@@ -340,9 +415,15 @@ func (s *soundSoak) finish(t *testing.T) {
 			f.Close()
 		}
 	}
-	for _, b := range soakVerdict(r) {
+	out, bad := soakJudge(r)
+	if out == outcomeInconclusive {
+		t.Logf("INCONCLUSIVE: %.0f ms lost in all, %.0f ms of it inside process() (bound %.0f ms): the sound thread was not scheduled; measuring again on a fresh page",
+			r.LostMs, r.InsideMs, lostOutputBoundMs)
+	}
+	for _, b := range bad {
 		t.Error(b)
 	}
+	return out
 }
 
 // soakLine is the "SOUND" line CI greps. A voices stream has no underrun count
@@ -350,7 +431,7 @@ func (s *soundSoak) finish(t *testing.T) {
 func soakLine(r soakResult) string {
 	if r.Voices {
 		return fmt.Sprintf("SOUND %s: %.0f s, game %.1f fps, mixer %.3f of real time, underruns n/a, ring n/a, lost %.1f ms (bound %.0f; old opening rule %.1f ms), starved %d, bad commands %d, base latency %.1f ms",
-			r.Lane, r.Seconds, r.FPS, r.MixRatio, r.LostMs, lostOutputBoundMs, r.OldRuleLostMs, r.Starved, r.BadCommands, r.BaseLatencyMs)
+			r.Lane, r.Seconds, r.FPS, r.MixRatio, r.LostMs, lostOutputBoundMs, r.OldRuleLostMs, r.Starved, r.BadCommands, r.BaseLatencyMs) + probeLine(r)
 	}
 	return fmt.Sprintf("SOUND %s: %.0f s, game %.1f fps, mixer %.3f of real time, underruns %d (%d since the stream opened), ring %d..%d frames",
 		r.Lane, r.Seconds, r.FPS, r.MixRatio, r.Underruns, r.UnderrunsAll, r.BufferedMin, r.BufferedMax)

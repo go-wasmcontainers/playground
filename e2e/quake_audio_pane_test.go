@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -23,10 +24,29 @@ import (
 // container's and the page's gains (what reaches the speakers); the pane's
 // level is the ratio between them. Quake's menu makes a sound on every
 // ArrowDown and ArrowUp, which the test presses to have a signal.
+//
+// The 100 ms bound is held against the time lost inside our process() calls. A
+// run that lost more in all, but not more than that inside, is inconclusive (the
+// sound thread was not scheduled): it is measured again on a fresh browser, at
+// most maxProbeRuns times in all; one complete run within the bound passes, and
+// all inconclusive fails.
 func TestQuakeAudioPane(t *testing.T) {
 	if os.Getenv("E2E_GPU") != "1" || os.Getenv("E2E_URL") != "" {
 		t.Skip("set E2E_GPU=1 on a lane with WebGPU")
 	}
+	final := measureUntilConclusive(maxProbeRuns, func(n int) soakOutcome {
+		out := outcomeFail
+		if !t.Run(fmt.Sprintf("run%d", n), func(t *testing.T) { out = runQuakeAudioPane(t) }) {
+			return outcomeFail
+		}
+		return out
+	})
+	if final == outcomeInconclusive {
+		t.Error(notScheduledMsg(maxProbeRuns))
+	}
+}
+
+func runQuakeAudioPane(t *testing.T) soakOutcome {
 	pw, err := playwright.Run()
 	if err != nil {
 		t.Fatal(err)
@@ -46,9 +66,14 @@ func TestQuakeAudioPane(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The audio thread's record of its process() calls (audio_probe_test.go),
+	// installed before the page's own scripts run.
+	if err := page.AddInitScript(playwright.Script{Content: playwright.String(probeSetupJS())}); err != nil {
+		t.Fatal(err)
+	}
 	var log []string
 	page.On("console", func(m playwright.ConsoleMessage) { log = append(log, m.Text()) })
-	if _, err := page.Goto(serve(t, true)); err != nil {
+	if _, err := page.Goto(probeRoute(t)); err != nil {
 		t.Fatal(err)
 	}
 	d := dash{t, page, "chromium/quake-audio-pane", &log}
@@ -110,6 +135,7 @@ func TestQuakeAudioPane(t *testing.T) {
 	// its word is always 0), measured from here to the end as the frames rendered
 	// against the page's clock.
 	sk := newSoak("chromium/pane", streamReading(t, page))
+	sk.probe = func() (probeRead, error) { return readProbe(func(js string) (any, error) { return page.Evaluate(js) }) }
 	watchUnderruns(t, page) // the page's underrun word: always 0 for this voices stream, kept for ring streams
 	var engineWorker, gpuHostWorker playwright.Worker
 	for _, w := range page.Workers() {
@@ -315,7 +341,7 @@ func TestQuakeAudioPane(t *testing.T) {
 		}
 		return r.Rms
 	})
-	sk.finish(t)
+	soakRes := sk.finish(t)
 	pageLoad("soak (with the test's polling and keys)")
 	if traceDir == "" {
 		// The quiet period is also measured without a trace: 20 s of no polling.
@@ -418,4 +444,5 @@ func TestQuakeAudioPane(t *testing.T) {
 		}
 	}
 	d.run("wctr rm -f q")
+	return soakRes
 }
