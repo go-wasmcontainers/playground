@@ -16,7 +16,16 @@ import (
 // the ring's fill logged side by side (E2E_AUDIO_REPORT). Firefox's silent-run
 // ratios of 0.68 and 0.82 (the soak lane's logs of playground#66) are explained
 // the same way: by the stalled tics the game now counts.
+//
+// The 100 ms bound is held against the time lost inside our process() calls (the
+// worklet records where its time goes); a run that lost more in all, with no more
+// than that inside, is inconclusive and is made again on a fresh Firefox, at most
+// maxProbeRuns times in all (audio_probe_test.go).
 func TestQuakeAudioFirefox(t *testing.T) {
+	runUntilConclusive(t, runQuakeAudioFirefox)
+}
+
+func runQuakeAudioFirefox(t *testing.T) soakOutcome {
 	secs := 65
 	if s := os.Getenv("E2E_SOAK_SECONDS"); s != "" {
 		n, err := strconv.Atoi(s)
@@ -25,7 +34,7 @@ func TestQuakeAudioFirefox(t *testing.T) {
 		}
 		secs = n
 	}
-	b, logPath, stop := firefoxTab(t)
+	b, logPath, stop := firefoxProbeTab(t)
 	defer stop()
 	defer func() {
 		if t.Failed() {
@@ -64,12 +73,15 @@ func TestQuakeAudioFirefox(t *testing.T) {
 	time.Sleep(2 * time.Second)
 	sk := newSoak("firefox/quake", tabReading(b))
 	sk.noteFPS(fps)
+	sk.probe = func() (probeRead, error) {
+		return readProbe(func(js string) (any, error) { return b.page.Evaluate(js) })
+	}
 	requireSignal(t, "firefox quake", secs, func() float64 {
 		r := tabReading(b)
 		sk.note(r)
 		return r.Rms
 	})
-	sk.finish(t)
+	outcome := sk.finish(t)
 	_, logs := b.run("wctr logs qa")
 	for _, l := range slowTicLines(logs) {
 		t.Log(l)
@@ -78,4 +90,39 @@ func TestQuakeAudioFirefox(t *testing.T) {
 		t.Logf("the soak game's goroutines:\n%s", d)
 	}
 	b.must("wctr rm -f qa", 0)
+	return outcome
+}
+
+// TestAudioProbeFirefox is TestAudioProbeSeesWhereTimeIsLost in the real Firefox
+// (CI only, the lane of TestQuakeAudioFirefox): the worklet's clock and the
+// buffer must show a busy loop planted in process() as time inside it, and a
+// context suspended for 250 ms as time between calls. Its figures are the answer
+// to whether the probe works there; the check is not adapted to what Firefox
+// gives.
+func TestAudioProbeFirefox(t *testing.T) {
+	b, logPath, stop := firefoxProbeTab(t)
+	defer stop()
+	defer func() {
+		if t.Failed() {
+			t.Logf("firefox output tail:\n%s", fileTail(logPath, 6000))
+		}
+	}()
+	ff, ok := b.page.(ffPage)
+	if !ok {
+		t.Fatalf("the Firefox tab is a %T", b.page)
+	}
+	if err := ff.s.Click(ff.ctx, 400, 300); err != nil {
+		t.Fatal(err)
+	}
+	b.must("wctr run -d --gpu --audio -m 512m --name qp quake --map e1m1 --slowtics 300", 0)
+	b.until("the page got no sound stream from quake", `() => window.__wctrAudio && window.__wctrAudio.stats().some((s) => s.attached)`, 90*time.Second)
+	b.until("the AudioContext is not running", `() => window.__wctrAudio.state() === "running"`, 20*time.Second)
+	b.until("quake's stream played nothing", `() => window.__wctrAudio.stats().some((s) => s.played > 0)`, 30*time.Second)
+	rate := num(b.eval(`() => window.__wctrAudio.contextRate()`))
+	if rate <= 0 {
+		t.Fatalf("the context rate is %v", rate)
+	}
+	t.Logf("firefox context rate %.0f Hz, Date.now() step in the page: %v ms", rate, b.eval(`() => { const a = Date.now(); let b = a; while (b === a) b = Date.now(); return b - a; }`))
+	instrumentCheck(t, b.eval, 128000/rate)
+	b.must("wctr rm -f qp", 0)
 }

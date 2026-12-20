@@ -240,10 +240,20 @@ func TestPacedRatioBounds(t *testing.T) {
 //
 // It needs a real GPU as TestQuake does (E2E_GPU=1: the engine refuses software
 // adapters, so there is no frame to play against).
+//
+// The two soaks (the quake game's and the stalling game's) hold the 100 ms bound
+// against the time lost inside our process() calls (the worklet records where
+// its time goes). A run in which either lost more in all, with no more than that
+// inside, and neither failed, is inconclusive and is made again on a fresh
+// browser, at most maxProbeRuns times in all (audio_probe_test.go).
 func TestQuakeAudio(t *testing.T) {
 	if os.Getenv("E2E_GPU") != "1" || os.Getenv("E2E_URL") != "" {
 		t.Skip("set E2E_GPU=1 on a lane with WebGPU")
 	}
+	runUntilConclusive(t, runQuakeAudio)
+}
+
+func runQuakeAudio(t *testing.T) soakOutcome {
 	pw, err := playwright.Run()
 	if err != nil {
 		t.Fatal(err)
@@ -259,7 +269,12 @@ func TestQuakeAudio(t *testing.T) {
 		t.Fatalf("launch: %v", err)
 	}
 	defer browser.Close()
-	a := freshTab(t, browser, serve(t, true), "chromium/quake-audio")
+	a := freshTab(t, browser, probeRoute(t), "chromium/quake-audio")
+	probeOf := func() func() (probeRead, error) {
+		return func() (probeRead, error) {
+			return readProbe(func(js string) (any, error) { return a.page.Evaluate(js) })
+		}
+	}
 
 	info, _ := a.eval(`async () => {
 	  if (!navigator.gpu) return "no navigator.gpu";
@@ -358,7 +373,9 @@ func TestQuakeAudio(t *testing.T) {
 		t.Error("a silent game painted no mix: its sounds would never be consumed")
 	}
 
-	// 4. Detached, with --audio: the page plays the stream.
+	// 4. Detached, with --audio: the page plays the stream. (A fresh probe buffer
+	// first, so the nodes of the runs above are not in it.)
+	a.eval("() => { " + probeSetupJS() + " return true; }")
 	a.must("wctr run -d --name qs --gpu --audio -m 512m quake --map e1m1 --slowtics 300", 0)
 	a.until("the page got no sound stream from quake", `() => window.__wctrAudio && window.__wctrAudio.stats().some((s) => s.attached)`, 90*time.Second)
 	a.until("the AudioContext is not running", `() => window.__wctrAudio.state() === "running"`, 10*time.Second)
@@ -382,12 +399,13 @@ func TestQuakeAudio(t *testing.T) {
 	// sounds, not looped then, used to end).
 	sk := newSoak("chromium/quake", last)
 	sk.noteFPS(gameFPS)
+	sk.probe = probeOf()
 	requireSignal(t, "quake", 60, func() float64 {
 		r := a.streams()[0]
 		sk.note(r)
 		return r.Rms
 	})
-	sk.finish(t)
+	outcome := sk.finish(t)
 	// The same session's own account of its slow tics (--slowtics 300 below): the
 	// game's windows of 300 frames, beside the underruns just counted.
 	logs := a.must("wctr logs qs", 0)
@@ -410,16 +428,18 @@ func TestQuakeAudio(t *testing.T) {
 	// same instant (soundSoak), with the mixer's starved and bad-command counters.
 	// requireSignal checks that the sound does not go silent over 5 s windows; it
 	// cannot see a 250 ms gap, which the deficit does.
+	a.eval("() => { " + probeSetupJS() + " return true; }")
 	a.must("wctr run -d --name qstall --gpu --audio -m 512m quake --map e1m1 --stall-ms 250 --stall-every 60 --slowtics 300", 0)
 	a.until("the page got no voices stream from the stalling quake", `() => window.__wctrAudio && window.__wctrAudio.stats().some((s) => s.attached && s.voices)`, 90*time.Second)
 	a.until("the stalling quake's mixer painted nothing", `() => window.__wctrAudio.stats().some((s) => s.painted > 0)`, 30*time.Second)
 	stall := newSoak("chromium/quake-stall", a.streams()[0])
+	stall.probe = probeOf()
 	requireSignal(t, "quake with stalls", 30, func() float64 {
 		r := a.streams()[0]
 		stall.note(r)
 		return r.Rms
 	})
-	stall.finish(t)
+	outcome = max(outcome, stall.finish(t))
 	// Planted negative in the browser: the context suspended for 250 ms stops the
 	// audio thread (played stands still) while the page's clock runs on. The same
 	// measure must call it lost output.
@@ -441,4 +461,5 @@ func TestQuakeAudio(t *testing.T) {
 		t.Logf("planted negative refused as it should be: %v", bad)
 	}
 	a.must("wctr rm -f qstall", 0)
+	return outcome
 }

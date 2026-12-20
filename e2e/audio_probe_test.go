@@ -274,6 +274,23 @@ func measureUntilConclusive(max int, run func(n int) soakOutcome) soakOutcome {
 	return last
 }
 
+// runUntilConclusive runs body as subtests run1.. (each starts its own browser),
+// by measureUntilConclusive's rule; a failed subtest is final, and maxProbeRuns
+// inconclusive ones fail t.
+func runUntilConclusive(t *testing.T, body func(t *testing.T) soakOutcome) {
+	t.Helper()
+	final := measureUntilConclusive(maxProbeRuns, func(n int) soakOutcome {
+		out := outcomeFail
+		if !t.Run(fmt.Sprintf("run%d", n), func(t *testing.T) { out = body(t) }) {
+			return outcomeFail
+		}
+		return out
+	})
+	if final == outcomeInconclusive {
+		t.Error(notScheduledMsg(maxProbeRuns))
+	}
+}
+
 // notScheduledMsg is the failure of max inconclusive runs.
 func notScheduledMsg(runs int) string {
 	return fmt.Sprintf("%d runs on a fresh page each lost more than %.0f ms of output with no more than %.0f ms of it inside process(): the sound thread was not scheduled (the host did not run it), so the lane cannot say whether the mixer keeps pace", runs, lostOutputBoundMs, lostOutputBoundMs)
@@ -315,8 +332,15 @@ func TestAudioProbeSeesWhereTimeIsLost(t *testing.T) {
 	a.until("the AudioContext did not run", `() => window.__wctrAudio.state() === "running"`, 5*time.Second)
 	a.until("the voices node did not attach", `() => window.__wctrAudio.stats().some((s) => s.attached && s.voices)`, 30*time.Second)
 	a.until("the mixer painted nothing", `() => window.__wctrAudio.stats().some((s) => s.painted > 0)`, 15*time.Second)
-	eval := func(js string) (any, error) { return a.eval(js), nil }
-	quantum := 128000 / a.contextRate()
+	instrumentCheck(t, a.eval, 128000/a.contextRate())
+}
+
+// instrumentCheck plants the two faults in a page that plays through the probe
+// (eval runs JS in it, failing the test on an error) and checks each is read where
+// it was planted. Shared by the Chromium and the Firefox checks.
+func instrumentCheck(t *testing.T, ev func(js string) any, quantum float64) {
+	t.Helper()
+	eval := func(js string) (any, error) { return ev(js), nil }
 	window := func(what string, fault func()) probeLoss {
 		time.Sleep(time.Second)
 		from := float64(time.Now().UnixMilli())
@@ -338,13 +362,13 @@ func TestAudioProbeSeesWhereTimeIsLost(t *testing.T) {
 		t.Errorf("a quiet second shows %.0f ms inside and %.0f between", l.InsideMs, l.BetweenMs)
 	}
 	busy := window("planted 150 ms busy loop in process()", func() {
-		a.eval(`() => { window.__wctrAudioProbe.f64[2] = 150; return true; }`)
+		ev(`() => { window.__wctrAudioProbe.f64[2] = 150; return true; }`)
 	})
 	if busy.InsideMs < 140 || busy.BetweenMs > 100 {
 		t.Errorf("a 150 ms busy loop inside process() reads %.0f ms inside and %.0f between", busy.InsideMs, busy.BetweenMs)
 	}
 	susp := window("planted 250 ms suspend", func() {
-		a.eval(`() => { window.__wctrAudio.suspendFor(250); return true; }`)
+		ev(`() => { window.__wctrAudio.suspendFor(250); return true; }`)
 	})
 	if susp.BetweenMs < 200 || susp.InsideMs > 100 {
 		t.Errorf("a context suspended for 250 ms reads %.0f ms between calls and %.0f inside", susp.BetweenMs, susp.InsideMs)

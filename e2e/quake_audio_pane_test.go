@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -34,16 +33,7 @@ func TestQuakeAudioPane(t *testing.T) {
 	if os.Getenv("E2E_GPU") != "1" || os.Getenv("E2E_URL") != "" {
 		t.Skip("set E2E_GPU=1 on a lane with WebGPU")
 	}
-	final := measureUntilConclusive(maxProbeRuns, func(n int) soakOutcome {
-		out := outcomeFail
-		if !t.Run(fmt.Sprintf("run%d", n), func(t *testing.T) { out = runQuakeAudioPane(t) }) {
-			return outcomeFail
-		}
-		return out
-	})
-	if final == outcomeInconclusive {
-		t.Error(notScheduledMsg(maxProbeRuns))
-	}
+	runUntilConclusive(t, runQuakeAudioPane)
 }
 
 func runQuakeAudioPane(t *testing.T) soakOutcome {
