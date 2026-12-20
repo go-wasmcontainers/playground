@@ -37,13 +37,23 @@ import (
 //
 // Resolution: Date.now() steps by 1 ms (Chromium and Firefox alike, measured), so
 // a call's duration is read to within 1 ms either way, and the sum of N calls over
-// a quantum is exact to within N ms (and that on average much less: the errors
-// cancel). The number of such calls is kept to say so (OverCalls).
+// a quantum is read to within N ms. The errors do not cancel: only positive
+// excess is summed, so the sum is biased upwards, which makes the rule stricter,
+// never looser. The number of such calls is kept to say so (OverCalls).
 //
 // What the probe cannot separate: time our own main thread or workers take from
 // the audio thread (CPU contention, a stall of the page) reads as time "between"
 // calls, as does a host that does not run the thread. The AudioContext's state is
-// recorded separately (a suspend is not a quiet thread).
+// recorded separately (a suspend is not a quiet thread): the time it was not
+// running is sampled every 10 ms, and every leave of "running" is counted from
+// the page's statechange event (slot 11), which a sample cannot miss.
+//
+// Known limits of the rule (the verdict is then inconclusive, never a pass):
+// "between" sums every long gap, including one the thread later caught up, while
+// the loss is net, so inside just under 100 ms plus unrelated gaps can read
+// inconclusive, and an intermittent fault of that size can pass on a rerun. A
+// device whose callback buffer exceeds about 12.7 ms has its normal batch gaps
+// counted as "between", which weakens the clause that subtracts them from the loss.
 //
 // Buffer (Float64Array): [0] records kept, [1] overflow flag, [2] a busy-wait to
 // plant in the next process() call (ms; the verification test's fault), [3]
@@ -51,7 +61,8 @@ import (
 // [4] while a call is running), [6] sum over all calls of the time beyond one
 // quantum, [7] calls that took longer than a quantum, [8] ms the AudioContext was
 // not running (a page-side poller), [9] and [10] a fault to plant: [9] ms added to
-// each of the next [10] calls, then from [16] triples (start, end, previous end).
+// each of the next [10] calls, [11] times the AudioContext left "running" (web/audio.js's
+// statechange listener), then from [16] triples (start, end, previous end).
 const (
 	probeRecords  = 2048
 	probeHeader   = 16
@@ -170,6 +181,7 @@ type probeRead struct {
 	Over      float64 // ms beyond one quantum, summed over all calls
 	OverCalls float64 // calls that took longer than a quantum
 	StoppedMs float64 // ms the AudioContext was not running
+	Leaves    float64 // times it left "running" (statechange events)
 	Recs      []probeRec
 }
 
@@ -177,7 +189,7 @@ var probeReadJS = fmt.Sprintf(`() => {
   const pr = window.__wctrAudioProbe;
   if (!pr) return null;
   const p = pr.f64, n = p[0];
-  return { calls: p[3], overflow: p[1] !== 0, lastEnd: p[4], lastStart: p[5], over: p[6], overCalls: p[7], stopped: p[8],
+  return { calls: p[3], overflow: p[1] !== 0, lastEnd: p[4], lastStart: p[5], over: p[6], overCalls: p[7], stopped: p[8], leaves: p[11],
     recs: Array.from(p.subarray(%d, %d + 3 * n)) };
 }`, probeHeader, probeHeader)
 
@@ -199,6 +211,7 @@ func readProbe(eval func(js string) (any, error)) (probeRead, error) {
 		Over      float64   `json:"over"`
 		OverCalls float64   `json:"overCalls"`
 		Stopped   float64   `json:"stopped"`
+		Leaves    float64   `json:"leaves"`
 		Recs      []float64 `json:"recs"`
 	}
 	if err := json.Unmarshal(raw, &j); err != nil {
@@ -207,7 +220,7 @@ func readProbe(eval func(js string) (any, error)) (probeRead, error) {
 	if len(j.Recs)%3 != 0 {
 		return probeRead{}, fmt.Errorf("a record buffer of %d numbers", len(j.Recs))
 	}
-	rd := probeRead{Calls: j.Calls, Overflow: j.Overflow, LastEnd: j.LastEnd, LastStart: j.LastStart, Over: j.Over, OverCalls: j.OverCalls, StoppedMs: j.Stopped}
+	rd := probeRead{Calls: j.Calls, Overflow: j.Overflow, LastEnd: j.LastEnd, LastStart: j.LastStart, Over: j.Over, OverCalls: j.OverCalls, StoppedMs: j.Stopped, Leaves: j.Leaves}
 	for i := 0; i < len(j.Recs); i += 3 {
 		rd.Recs = append(rd.Recs, probeRec{j.Recs[i], j.Recs[i+1], j.Recs[i+2]})
 	}
@@ -224,6 +237,7 @@ type probeLoss struct {
 	InsideMs, BetweenMs float64
 	InsideAt, BetweenAt float64
 	StoppedMs           float64
+	Leaves              int // times the AudioContext left "running"
 	OverCalls           int
 	Calls               int
 }
@@ -282,6 +296,7 @@ func probeLossOf(rd, base probeRead, from, to, quantumMs float64) (probeLoss, er
 	l.InsideMs = max(l.InsideMs, rd.Over-base.Over)
 	l.OverCalls = int(rd.OverCalls - base.OverCalls)
 	l.StoppedMs = max(0, rd.StoppedMs-base.StoppedMs)
+	l.Leaves = int(rd.Leaves - base.Leaves)
 	l.Calls = int(rd.Calls)
 	return l, nil
 }
@@ -315,7 +330,7 @@ func (o soakOutcome) String() string {
 const maxProbeRuns = 3
 
 // measureUntilConclusive makes up to max runs (numbered from 1), each on a fresh
-// page, and stops at the first that is not inconclusive. A pass or a failure is
+// browser, and stops at the first that is not inconclusive. A pass or a failure is
 // final; max inconclusive runs in a row are inconclusive.
 func measureUntilConclusive(max int, run func(n int) soakOutcome) soakOutcome {
 	last := outcomeInconclusive
@@ -359,8 +374,8 @@ func probeLine(r soakResult) string {
 	if !r.ProbeOK {
 		return fmt.Sprintf(", probe: no record (%s)", r.ProbeNote)
 	}
-	return fmt.Sprintf(", probe: lost inside process() %.1f ms (worst at %s), between calls %.1f ms (worst at %s), unattributed %.1f ms, context not running %.1f ms, %d calls (%d calls over a quantum: clock step 1 ms, up to that many ms either way)",
-		r.InsideMs, clockAt(r.InsideAt), r.BetweenMs, clockAt(r.BetweenAt), r.LostMs-r.InsideMs-r.BetweenMs, r.StoppedMs, r.ProbeCalls, r.OverCalls)
+	return fmt.Sprintf(", probe: lost inside process() %.1f ms (worst at %s), between calls %.1f ms (worst at %s), unattributed %.1f ms, context not running %.1f ms (%d leaves of running), %d calls (%d calls over a quantum: clock step 1 ms, up to that many ms either way)",
+		r.InsideMs, clockAt(r.InsideAt), r.BetweenMs, clockAt(r.BetweenAt), r.LostMs-r.InsideMs-r.BetweenMs, r.StoppedMs, r.Leaves, r.ProbeCalls, r.OverCalls)
 }
 
 // Verify the instrument in a real worklet: a 150 ms busy loop planted in
@@ -399,6 +414,7 @@ func instrumentCheck(t *testing.T, ev func(js string) any, quantum float64) {
 	eval := func(js string) (any, error) { return ev(js), nil }
 	window := func(what string, fault func()) probeLoss {
 		time.Sleep(time.Second)
+		clearFault(t, ev, what)
 		base, err := readProbe(eval)
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
@@ -406,6 +422,7 @@ func instrumentCheck(t *testing.T, ev func(js string) any, quantum float64) {
 		from := float64(time.Now().UnixMilli())
 		fault()
 		time.Sleep(time.Second)
+		drainFault(t, ev, what, func() { time.Sleep(50 * time.Millisecond) })
 		rd, err := readProbe(eval)
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
@@ -457,19 +474,64 @@ func instrumentCheck(t *testing.T, ev func(js string) any, quantum float64) {
 	}
 }
 
+// faultJS reads the two planted-fault counters of the probe's buffer ([2] a
+// busy-wait still to run, [10] calls still to slow) as "busy/calls".
+const faultJS = `() => { const p = window.__wctrAudioProbe.f64; return p[2] + "/" + p[10]; }`
+
+// clearFault zeroes the counters of a fault a page may still hold and fails the
+// test unless both read 0: a fault left over from the last check must not slow
+// the calls of this one (Firefox counted 46 calls of 7 ms in the next window).
+func clearFault(t *testing.T, ev func(js string) any, what string) {
+	t.Helper()
+	for i := 0; i < 50; i++ {
+		ev(`() => { const p = window.__wctrAudioProbe.f64; p[2] = 0; p[10] = 0; return true; }`)
+		time.Sleep(20 * time.Millisecond)
+		if v := fmt.Sprint(ev(faultJS)); v == "0/0" {
+			return
+		}
+	}
+	t.Fatalf("%s: the planted-fault counters did not read 0 (%v)", what, ev(faultJS))
+}
+
+// drainFault waits until the planted fault of the last check has been spent, so
+// that it ends inside the window that planted it; each runs between two reads.
+func drainFault(t *testing.T, ev func(js string) any, what string, each func()) {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); each() {
+		if fmt.Sprint(ev(faultJS)) == "0/0" {
+			return
+		}
+	}
+	t.Errorf("%s: the planted fault was not spent in 20 s (%v)", what, ev(faultJS))
+}
+
 // plantedFault is one fault to put in a page that plays through the probe, and
-// the time to keep watching after it.
+// the time to keep watching after it. want and wantNot are substrings of the
+// failure the verdict must give: a fault that fails for another reason is not
+// the one the rule holds. done, when set, is a JS predicate that turns true
+// when a fault made of a sequence has ended.
 type plantedFault struct {
-	name  string
-	plant string // JS run in the page
-	watch time.Duration
+	name    string
+	plant   string // JS run in the page
+	watch   time.Duration
+	want    []string
+	wantNot []string
+	done    string
 }
 
 var plantedFaults = []plantedFault{
-	{"suspended-250ms", `() => { window.__wctrAudio.suspendFor(250); return true; }`, time.Second},
-	{"5ms-in-each-of-400-calls", `() => { const p = window.__wctrAudioProbe.f64; p[9] = 5; p[10] = 400; return true; }`, 3 * time.Second},
-	{"7ms-in-each-of-150-calls", `() => { const p = window.__wctrAudioProbe.f64; p[9] = 7; p[10] = 150; return true; }`, 2 * time.Second},
-	{"one-150ms-busy-loop", `() => { window.__wctrAudioProbe.f64[2] = 150; return true; }`, time.Second},
+	{"suspended-250ms", `() => { window.__wctrAudio.suspendFor(250); return true; }`, time.Second,
+		[]string{"the AudioContext was not running"}, []string{"ms lost inside process()"}, ""},
+	{"5ms-in-each-of-400-calls", `() => { const p = window.__wctrAudioProbe.f64; p[9] = 5; p[10] = 400; return true; }`, 3 * time.Second,
+		[]string{"ms lost inside process()"}, nil, ""},
+	{"7ms-in-each-of-150-calls", `() => { const p = window.__wctrAudioProbe.f64; p[9] = 7; p[10] = 150; return true; }`, 2 * time.Second,
+		[]string{"ms lost inside process()"}, nil, ""},
+	{"one-150ms-busy-loop", `() => { window.__wctrAudioProbe.f64[2] = 150; return true; }`, time.Second,
+		[]string{"ms lost inside process()"}, nil, ""},
+	// Forty suspends of 1 ms: the state sampled every 10 ms saw 38 ms of them, and
+	// 1.6 s of output was lost. Only the statechange events count them all.
+	{"40-suspends-of-1ms", `() => { window.__plantDone = false; (async () => { for (let i = 0; i < 40; i++) await window.__wctrAudio.suspendFor(1); window.__plantDone = true; })(); return true; }`, 3 * time.Second,
+		[]string{"left running"}, nil, `() => window.__plantDone === true`},
 }
 
 // plantedVerdicts puts each fault in a page playing a voices stream through the
@@ -488,15 +550,33 @@ func plantedVerdicts(t *testing.T, tag string, ev func(js string) any, stream fu
 			}
 		}
 		keep(time.Second)
+		clearFault(t, ev, f.name)
 		ev(f.plant)
 		keep(f.watch)
+		drainFault(t, ev, f.name, func() { keep(100 * time.Millisecond) })
+		if f.done != "" {
+			for end := time.Now().Add(20 * time.Second); ev(f.done) != true && time.Now().Before(end); {
+				keep(100 * time.Millisecond)
+			}
+		}
 		r := sk.result()
 		out, bad := soakJudge(r)
 		t.Logf("planted %s: verdict %v: %s", f.name, out, soakLine(r))
+		why := strings.Join(bad, " | ")
 		if out != outcomeFail {
-			t.Errorf("planted fault %s: verdict %v, want fail (lost %.1f ms, inside %.1f, between %.1f, context not running %.1f)", f.name, out, r.LostMs, r.InsideMs, r.BetweenMs, r.StoppedMs)
+			t.Errorf("planted fault %s: verdict %v, want fail (lost %.1f ms, inside %.1f, between %.1f, context not running %.1f, %d leaves of running)", f.name, out, r.LostMs, r.InsideMs, r.BetweenMs, r.StoppedMs, r.Leaves)
 		} else {
 			t.Logf("planted %s refused as it should be: %v", f.name, bad)
+			for _, w := range f.want {
+				if !strings.Contains(why, w) {
+					t.Errorf("planted fault %s failed for the wrong reason: no %q in %v", f.name, w, bad)
+				}
+			}
+			for _, w := range f.wantNot {
+				if strings.Contains(why, w) {
+					t.Errorf("planted fault %s failed on %q, which is another fault's reason: %v", f.name, w, bad)
+				}
+			}
 		}
 	}
 }

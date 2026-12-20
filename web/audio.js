@@ -130,6 +130,8 @@ window.wctrAudio = (() => {
     ready.catch(() => {}); // reported where it is awaited
     ctx.addEventListener("statechange", () => {
       setState();
+      // The e2e probe counts every leave of "running" (slot 11); a sample of the state cannot see a short one.
+      if (ctx.state !== "running" && window.__wctrAudioProbe) window.__wctrAudioProbe.f64[11] += 1;
       if (ctx.state === "running") {
         disarm();
       } else {

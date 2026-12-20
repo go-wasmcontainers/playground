@@ -252,6 +252,7 @@ type soakResult struct {
 	BetweenAt   float64 `json:"betweenAt"`
 	OverCalls   int     `json:"overCalls"`
 	StoppedMs   float64 `json:"stoppedMs"`
+	Leaves      int     `json:"leaves"` // times the context left "running" (statechange events): any is a failure
 	// Timeline is one point a second; Played over Written shows whether the
 	// worklet consumed faster than the mixer wrote (a drift) or the mixer paused
 	// (a slow tic).
@@ -312,7 +313,7 @@ func (s *soundSoak) readProbe(res *soakResult) {
 	}
 	res.ProbeOK, res.ProbeCalls = true, l.Calls
 	res.InsideMs, res.BetweenMs, res.InsideAt, res.BetweenAt = l.InsideMs, l.BetweenMs, l.InsideAt, l.BetweenAt
-	res.OverCalls, res.StoppedMs = l.OverCalls, l.StoppedMs
+	res.OverCalls, res.StoppedMs, res.Leaves = l.OverCalls, l.StoppedMs, l.Leaves
 }
 
 // soakVerdict names what a soak's numbers fail: the underruns the user hears on
@@ -331,7 +332,8 @@ const soakStoppedMs = 50.0
 // soakJudge is the verdict with its third value. On a voices stream carrying a
 // probe, the 100 ms bound is held three ways: against the time lost inside our
 // process() calls (over one quantum, every call), against the time the
-// AudioContext was not running (50 ms), and against the part of the loss that
+// AudioContext was not running (50 ms; and any statechange event that left
+// "running" fails, however short), and against the part of the loss that
 // time between process() calls does not explain (lost less between). A run that
 // lost more than the bound in all, with between-call time accounting for it to
 // within the bound, is INCONCLUSIVE: the cause of that time is not established (a
@@ -357,6 +359,9 @@ func soakJudge(r soakResult) (soakOutcome, []string) {
 			}
 			if r.StoppedMs > soakStoppedMs {
 				bad = append(bad, fmt.Sprintf("the AudioContext was not running for %.0f ms (bound %.0f ms); %s", r.StoppedMs, soakStoppedMs, lost))
+			}
+			if r.Leaves > 0 {
+				bad = append(bad, fmt.Sprintf("the AudioContext left running %d times (statechange events; its state sampled every 10 ms saw %.0f ms); %s", r.Leaves, r.StoppedMs, lost))
 			}
 			if un := r.LostMs - r.BetweenMs; un > lostOutputBoundMs {
 				bad = append(bad, fmt.Sprintf("%.0f ms of the loss is not explained by time between process() calls (lost %.0f ms, between calls %.0f ms, inside process() %.0f ms; bound %.0f ms); %s", un, r.LostMs, r.BetweenMs, r.InsideMs, lostOutputBoundMs, lost))

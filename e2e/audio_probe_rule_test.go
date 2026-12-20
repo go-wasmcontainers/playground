@@ -75,6 +75,14 @@ func TestProbeLossOfAccumulators(t *testing.T) {
 	if !closeTo(got.InsideMs, 1500) || got.OverCalls != 650 {
 		t.Errorf("windowed by the base read: %+v, want inside 1500 over 650 calls", got)
 	}
+	// The context's leaves from running are counted the same way.
+	lv := at(0, 0, 0)
+	lv.Leaves = 9
+	b := at(0, 0, 0)
+	b.Leaves = 4
+	if got, _ = probeLossOf(lv, b, 1000, 2000, q); got.Leaves != 5 {
+		t.Errorf("leaves of running in the window: %d, want 5", got.Leaves)
+	}
 	got, _ = probeLossOf(at(0, 0, 300), at(0, 0, 40), 1000, 2000, q)
 	if !closeTo(got.StoppedMs, 260) {
 		t.Errorf("the context not running: %.1f ms, want 260", got.StoppedMs)
@@ -112,6 +120,11 @@ func TestSoakJudge(t *testing.T) {
 		{"the unexplained part exactly at the bound", probed(250, 0, 150), outcomeInconclusive, ""},
 		{"a context that was not running is a failure, not a quiet thread", func() soakResult { r := probed(255, 0, 253); r.StoppedMs = 250; return r }(), outcomeFail, "not running"},
 		{"a short pause of the context is read as the host's", func() soakResult { r := probed(150, 0, 140); r.StoppedMs = 10; return r }(), outcomeInconclusive, ""},
+		// Short suspends fall between the 10 ms samples of the state; the context's
+		// statechange events do not (playground#108, review B).
+		{"40 suspends of 1 ms: the state samples saw 38 ms, the events saw 40 leaves", func() soakResult { r := probed(1592, 0, 1573); r.StoppedMs = 38; r.Leaves = 40; return r }(), outcomeFail, "left running"},
+		{"a single leave of running, however short", func() soakResult { r := probed(150, 0, 140); r.Leaves = 1; return r }(), outcomeFail, "left running"},
+		{"no leave: the loss stays the host's", func() soakResult { r := probed(150, 0, 140); r.Leaves = 0; return r }(), outcomeInconclusive, ""},
 		{"not probed: the old rule", soakResult{Voices: true, Seconds: 65, LostMs: 150}, outcomeFail, "lost 150 ms"},
 		{"not probed, within the bound", soakResult{Voices: true, Seconds: 65, LostMs: 50}, outcomePass, ""},
 	} {
