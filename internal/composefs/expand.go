@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // MaxExpandedBytes bounds what the files of one import may expand to once the
