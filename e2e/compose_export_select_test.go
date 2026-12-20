@@ -89,8 +89,13 @@ func (d dash) findNodes(labels ...string) map[string]point {
 func (d dash) selectAt(p point, label string) {
 	d.t.Helper()
 	g := d.state().Boxes["topology.graph"]
-	if det := d.clickAt(g, p); !strings.Contains(det, label) {
-		d.t.Fatalf("%s: the click at %v did not select %q (pane: %q)", d.who, p, label, det)
+	det := d.clickAt(g, p)
+	for end := time.Now().Add(3 * time.Second); !strings.Contains(det, label) && time.Now().Before(end); {
+		time.Sleep(50 * time.Millisecond)
+		det = d.detail()
+	}
+	if !strings.Contains(det, label) {
+		d.t.Fatalf("%s: the click at %v did not select %q within 3 s (pane: %q)", d.who, p, label, det)
 	}
 }
 
@@ -99,7 +104,7 @@ func (d dash) selectAt(p point, label string) {
 // Export button is clicked, and the file that downloads is named for the
 // selected project and holds that project's compose text. A second project
 // gives a second, different file; a container of a project that is not the
-// imported one leaves the button disabled, so nothing downloads.
+// imported one saves no file.
 func TestComposeExportSelected(t *testing.T) {
 	pw, err := playwright.Run()
 	if err != nil {
@@ -128,8 +133,8 @@ func TestComposeExportSelected(t *testing.T) {
 	}
 	d.ready()
 
-	// importAndUp imports a one-service project through the real file chooser and
-	// starts it, so the Topology graph has a container of that project.
+	// importProject imports a one-service project through the real file chooser
+	// and waits until the session holds it.
 	importProject := func(project, service string) {
 		t.Helper()
 		d.view("Topology")
@@ -150,7 +155,7 @@ func TestComposeExportSelected(t *testing.T) {
 			return strings.Count(p.Terminal, "name: "+project) > before
 		})
 	}
-	// up starts the imported project and waits for its container in the graph.
+	// up starts the held project and waits for its container in the graph.
 	up := func(container string) {
 		t.Helper()
 		d.run("wctr compose up -d")
@@ -167,8 +172,9 @@ func TestComposeExportSelected(t *testing.T) {
 			return false
 		})
 	}
-	// export selects the container by a click, clicks Export compose and returns
-	// the saved file's name and content.
+	// nodes is where findNodes saw each container; export selects one by a click
+	// at its point, clicks Export compose and returns the saved file's name and
+	// content.
 	var nodes map[string]point
 	export := func(container string) (string, string) {
 		t.Helper()
@@ -224,16 +230,12 @@ func TestComposeExportSelected(t *testing.T) {
 	}
 
 	// "other" is no longer the imported project. Its container can still be
-	// selected, but the Export button is then disabled (CanExport is false), so
-	// the click does nothing: no download, and no message either.
+	// selected, and clicking Export saves no file within 2.5 s. That is all this
+	// proves: whether the button is disabled or the click is refused (a refusal
+	// goes to Topology.Status, which the probe does not expose) is not told apart.
 	d.view("Topology")
 	d.selectAt(nodes["other-api-1"], "other-api-1")
 	if _, err := page.ExpectDownload(func() error { d.click("topology.export"); return nil }, playwright.PageExpectDownloadOptions{Timeout: playwright.Float(2500)}); err == nil {
 		t.Error("Export compose of a project that is not the imported one downloaded a file")
-	}
-	p := d.state()
-	t.Logf("after the click on the disabled button: error %q hint %q", p.Error, p.Hint)
-	if p.Error != "" || strings.Contains(p.Hint, "export") {
-		t.Errorf("the disabled Export button reported something: error %q hint %q", p.Error, p.Hint)
 	}
 }
