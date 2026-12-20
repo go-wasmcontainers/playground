@@ -130,6 +130,8 @@ window.wctrAudio = (() => {
     ready.catch(() => {}); // reported where it is awaited
     ctx.addEventListener("statechange", () => {
       setState();
+      // The e2e probe counts every leave of "running" (slot 11); a sample of the state cannot see a short one.
+      if (ctx.state !== "running" && window.__wctrAudioProbe) window.__wctrAudioProbe.f64[11] += 1;
       if (ctx.state === "running") {
         disarm();
       } else {
@@ -284,8 +286,8 @@ window.wctrAudio = (() => {
     s.node = new AudioWorkletNode(c, v.voices ? "wasmbox-voices" : "wasmbox-ring", {
       numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
       processorOptions: v.voices
-        ? { ctl: v.ctl, bank: v.bank, aheadFrames: v.ahead, mixRate: v.rate }
-        : { sab: v.sab, sampleRate: v.rate, channels: v.ch, capacityFrames: v.cap },
+        ? { ctl: v.ctl, bank: v.bank, aheadFrames: v.ahead, mixRate: v.rate, probe: window.__wctrAudioProbe && window.__wctrAudioProbe.sab }
+        : { sab: v.sab, sampleRate: v.rate, channels: v.ch, capacityFrames: v.cap, probe: window.__wctrAudioProbe && window.__wctrAudioProbe.sab },
     });
     s.node.connect(row.gain);
     // The test tap, before the gains: what the worklet produced.
@@ -359,9 +361,24 @@ window.wctrAudio = (() => {
       const rms = Math.sqrt(sum / b.length);
       return { rms, rmsDb: rms > 0 ? Math.max(-200, 20 * Math.log10(rms)) : -200 };
     },
+    // Suspend the context for ms, then resume it: the audio thread stops rendering
+    // (played and the heartbeat stand still) while the page's clock runs on. A
+    // test hook, like the others here: the e2e's planted negative for lost output.
+    async suspendFor(ms) {
+      if (!ctx) return false;
+      await ctx.suspend();
+      await new Promise((r) => setTimeout(r, ms));
+      await ctx.resume();
+      return true;
+    },
     stats() {
       return Array.from(streams.values()).map((s) => {
+        // now is the page's monotonic clock, read at the instant of the counters:
+        // it does not stop with the audio thread (the context's currentTime does,
+        // so it cannot tell a stopped thread from a stopped clock).
+        const now = performance.now();
         const o = {
+          now, ctxRate: ctx ? ctx.sampleRate : 0, baseLatency: ctx ? ctx.baseLatency || 0 : 0,
           stream: s.id, container: s.container, context: ctx ? ctx.state : "none", attached: !!s.node,
           sampleRate: s.rate, channels: s.ch, capacityFrames: s.cap,
           played: Atomics.load(s.hdr, 3) >>> 0, underruns: Atomics.load(s.hdr, 2) >>> 0,

@@ -125,13 +125,31 @@ func firefoxTab(t *testing.T) (tab, string, func()) {
 // firefoxTabAt is firefoxTab on the page's URL with the given query.
 func firefoxTabAt(t *testing.T, query string) (tab, string, func()) {
 	t.Helper()
+	return firefoxTabOn(t, serve(t, true), query, false)
+}
+
+// firefoxProbeTab is firefoxTab on a site whose worklet records where its time
+// goes (audio_probe_test.go), with the probe's buffer handed to the page before
+// any stream opens.
+func firefoxProbeTab(t *testing.T) (tab, string, func()) {
+	t.Helper()
+	return firefoxTabOn(t, probeRoute(t), "?ui=terminal", true)
+}
+
+// firefoxTabOn opens base+query; probe installs the probe's buffer once the
+// engine is ready (the node takes it when a stream attaches, later).
+func firefoxTabOn(t *testing.T, base, query string, probe bool) (tab, string, func()) {
+	t.Helper()
 	page, logPath, stop := firefoxSession(t)
 	b := tab{t, ffPage{page}, "firefox"}
-	if err := page.s.Navigate(page.ctx, serve(t, true)+query); err != nil {
+	if err := page.s.Navigate(page.ctx, base+query); err != nil {
 		stop()
 		t.Fatal(err)
 	}
 	b.ready()
+	if probe {
+		b.eval("() => { " + probeSetupJS() + " return true; }")
+	}
 	// Firefox hides the vendor and the architecture; isFallbackAdapter and
 	// the answer itself are what it tells.
 	v := b.eval(`async () => {

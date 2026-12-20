@@ -101,7 +101,9 @@ func ticTail(out string) string {
 const signalFloor = 1e-3
 
 // requireSignal samples the worklet's RMS every 150 ms for seconds and fails
-// unless EVERY window of 5 s holds a reading above signalFloor. Quake's
+// unless EVERY window of 5 s holds a reading above signalFloor. It keeps one
+// peak per window, so it sees a mixer gone silent, not a gap of a few hundred
+// ms inside a window: lost output is the soak's deficit (soundSoak). Quake's
 // ambient sounds loop (go-quake1/engine v0.26.0, snd_mix.c S_PaintChannels:
 // at the end of a looping channel pos = loopstart); before that they played
 // once and the mixer went to exact silence at about 25 s of mix. A test that
@@ -238,10 +240,20 @@ func TestPacedRatioBounds(t *testing.T) {
 //
 // It needs a real GPU as TestQuake does (E2E_GPU=1: the engine refuses software
 // adapters, so there is no frame to play against).
+//
+// The two soaks (the quake game's and the stalling game's) hold the 100 ms bound
+// against the time lost inside our process() calls (the worklet records where
+// its time goes). A run in which either lost more in all, with no more than that
+// inside, and neither failed, is inconclusive and is made again on a fresh
+// browser, at most maxProbeRuns times in all (audio_probe_test.go).
 func TestQuakeAudio(t *testing.T) {
 	if os.Getenv("E2E_GPU") != "1" || os.Getenv("E2E_URL") != "" {
 		t.Skip("set E2E_GPU=1 on a lane with WebGPU")
 	}
+	runUntilConclusive(t, runQuakeAudio)
+}
+
+func runQuakeAudio(t *testing.T) soakOutcome {
 	pw, err := playwright.Run()
 	if err != nil {
 		t.Fatal(err)
@@ -257,7 +269,12 @@ func TestQuakeAudio(t *testing.T) {
 		t.Fatalf("launch: %v", err)
 	}
 	defer browser.Close()
-	a := freshTab(t, browser, serve(t, true), "chromium/quake-audio")
+	a := freshTab(t, browser, probeRoute(t), "chromium/quake-audio")
+	probeOf := func() func() (probeRead, error) {
+		return func() (probeRead, error) {
+			return readProbe(func(js string) (any, error) { return a.page.Evaluate(js) })
+		}
+	}
 
 	info, _ := a.eval(`async () => {
 	  if (!navigator.gpu) return "no navigator.gpu";
@@ -356,7 +373,9 @@ func TestQuakeAudio(t *testing.T) {
 		t.Error("a silent game painted no mix: its sounds would never be consumed")
 	}
 
-	// 4. Detached, with --audio: the page plays the stream.
+	// 4. Detached, with --audio: the page plays the stream. (A fresh probe buffer
+	// first, so the nodes of the runs above are not in it.)
+	a.eval("() => { " + probeSetupJS() + " return true; }")
 	a.must("wctr run -d --name qs --gpu --audio -m 512m quake --map e1m1 --slowtics 300", 0)
 	a.until("the page got no sound stream from quake", `() => window.__wctrAudio && window.__wctrAudio.stats().some((s) => s.attached)`, 90*time.Second)
 	a.until("the AudioContext is not running", `() => window.__wctrAudio.state() === "running"`, 10*time.Second)
@@ -365,8 +384,8 @@ func TestQuakeAudio(t *testing.T) {
 	time.Sleep(2 * time.Second)
 	last := a.streams()[0]
 	rate := a.contextRate()
-	t.Logf("quake stream: context %.0f Hz, %d frames played in 2 s (about %.0f expected), heartbeat %d -> %d, underruns %d, buffered %d",
-		rate, last.Played-first.Played, 2*rate, first.Heartbeat, last.Heartbeat, last.Underruns, last.Buffered)
+	t.Logf("quake stream: context %.0f Hz, %d frames played in 2 s (about %.0f expected), heartbeat %d -> %d, underruns n/a, ring n/a (voices stream)",
+		rate, last.Played-first.Played, 2*rate, first.Heartbeat, last.Heartbeat)
 	if got := float64(last.Played - first.Played); got < rate {
 		t.Errorf("quake played %.0f frames in 2 s, want at least half of %.0f", got, 2*rate)
 	}
@@ -380,12 +399,13 @@ func TestQuakeAudio(t *testing.T) {
 	// sounds, not looped then, used to end).
 	sk := newSoak("chromium/quake", last)
 	sk.noteFPS(gameFPS)
+	sk.setProbe(probeOf())
 	requireSignal(t, "quake", 60, func() float64 {
 		r := a.streams()[0]
 		sk.note(r)
 		return r.Rms
 	})
-	sk.finish(t)
+	outcome := sk.finish(t)
 	// The same session's own account of its slow tics (--slowtics 300 below): the
 	// game's windows of 300 frames, beside the underruns just counted.
 	logs := a.must("wctr logs qs", 0)
@@ -402,17 +422,28 @@ func TestQuakeAudio(t *testing.T) {
 
 	// 5. A game that stalls on demand (go-quake1/engine v0.56.0 --stall-ms: 250 ms
 	// every 60 frames, far past the 100 ms the stream's queue could carry). The
-	// mixer is in the worklet: it must keep painting, with no underrun and no dip
-	// of the signal, while the game is held.
+	// mixer is in the worklet: it must keep rendering while the game is held. A
+	// voices stream's underrun word is always 0, so what is checked is the output
+	// lost: the frames the worklet rendered against the page's clock, read at the
+	// same instant (soundSoak), with the mixer's starved and bad-command counters.
+	// requireSignal checks that the sound does not go silent over 5 s windows; it
+	// cannot see a 250 ms gap, which the deficit does.
+	a.eval("() => { " + probeSetupJS() + " return true; }")
 	a.must("wctr run -d --name qstall --gpu --audio -m 512m quake --map e1m1 --stall-ms 250 --stall-every 60 --slowtics 300", 0)
 	a.until("the page got no voices stream from the stalling quake", `() => window.__wctrAudio && window.__wctrAudio.stats().some((s) => s.attached && s.voices)`, 90*time.Second)
 	a.until("the stalling quake's mixer painted nothing", `() => window.__wctrAudio.stats().some((s) => s.painted > 0)`, 30*time.Second)
-	watchUnderruns(t, a.page)
-	base := a.streams()[0]
-	requireSignal(t, "quake with stalls", 30, func() float64 { return a.streams()[0].Rms })
-	end := a.streams()[0]
-	if evs := takeUnderruns(t, a.page); len(evs) != 0 || end.Underruns != base.Underruns {
-		t.Errorf("the worklet underran %d times (%d -> %d) while the game stalled 250 ms every 60 frames: the mixer must not depend on the game's pace", len(evs), base.Underruns, end.Underruns)
-	}
+	stall := newSoak("chromium/quake-stall", a.streams()[0])
+	stall.setProbe(probeOf())
+	requireSignal(t, "quake with stalls", 30, func() float64 {
+		r := a.streams()[0]
+		stall.note(r)
+		return r.Rms
+	})
+	outcome = max(outcome, stall.finish(t))
+	// Planted faults in the browser, through the PROBED verdict this lane judges
+	// with (a suspended context stops the audio thread while the page's clock runs
+	// on; calls made long in many small steps; one long busy loop): each must fail.
+	plantedVerdicts(t, "chromium", a.eval, func() reading { return a.streams()[0] })
 	a.must("wctr rm -f qstall", 0)
+	return outcome
 }
