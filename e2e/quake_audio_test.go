@@ -399,7 +399,7 @@ func runQuakeAudio(t *testing.T) soakOutcome {
 	// sounds, not looped then, used to end).
 	sk := newSoak("chromium/quake", last)
 	sk.noteFPS(gameFPS)
-	sk.probe = probeOf()
+	sk.setProbe(probeOf())
 	requireSignal(t, "quake", 60, func() float64 {
 		r := a.streams()[0]
 		sk.note(r)
@@ -433,33 +433,17 @@ func runQuakeAudio(t *testing.T) soakOutcome {
 	a.until("the page got no voices stream from the stalling quake", `() => window.__wctrAudio && window.__wctrAudio.stats().some((s) => s.attached && s.voices)`, 90*time.Second)
 	a.until("the stalling quake's mixer painted nothing", `() => window.__wctrAudio.stats().some((s) => s.painted > 0)`, 30*time.Second)
 	stall := newSoak("chromium/quake-stall", a.streams()[0])
-	stall.probe = probeOf()
+	stall.setProbe(probeOf())
 	requireSignal(t, "quake with stalls", 30, func() float64 {
 		r := a.streams()[0]
 		stall.note(r)
 		return r.Rms
 	})
 	outcome = max(outcome, stall.finish(t))
-	// Planted negative in the browser: the context suspended for 250 ms stops the
-	// audio thread (played stands still) while the page's clock runs on. The same
-	// measure must call it lost output.
-	neg := newSoak("chromium/quake-suspended-250ms", a.streams()[0])
-	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(60 * time.Millisecond) {
-		neg.note(a.streams()[0])
-	}
-	if _, err := a.page.Evaluate(`() => window.__wctrAudio.suspendFor(250)`); err != nil {
-		t.Fatal(err)
-	}
-	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(60 * time.Millisecond) {
-		neg.note(a.streams()[0])
-	}
-	nr := neg.result()
-	t.Log("planted negative: " + soakLine(nr))
-	if bad := soakVerdict(nr); len(bad) == 0 {
-		t.Errorf("the context was suspended for 250 ms and the measure saw %.1f ms lost (bound %.0f): it cannot fail on lost output", nr.LostMs, lostOutputBoundMs)
-	} else {
-		t.Logf("planted negative refused as it should be: %v", bad)
-	}
+	// Planted faults in the browser, through the PROBED verdict this lane judges
+	// with (a suspended context stops the audio thread while the page's clock runs
+	// on; calls made long in many small steps; one long busy loop): each must fail.
+	plantedVerdicts(t, "chromium", a.eval, func() reading { return a.streams()[0] })
 	a.must("wctr rm -f qstall", 0)
 	return outcome
 }

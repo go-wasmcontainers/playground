@@ -26,19 +26,35 @@ import (
 // registerProcessor: the registered class becomes a subclass whose process()
 // reads Date.now() (performance.now may be missing in that scope; a 1 ms step is
 // enough for losses of 10 ms and more) before and after the real process(), and
-// keeps in a bounded SharedArrayBuffer only the calls that took 10 ms or more
-// and the calls that came 10 ms or more (plus one render quantum) after the
-// previous one ended. Nothing of audioring or of the page's sound path changes
-// but one option in web/audio.js that hands the buffer to the node when the test
-// set window.__wctrAudioProbe.
+// keeps, for EVERY call, the time it took beyond one render quantum in a running
+// sum (no floor: a fault of 5 ms in each of thousands of calls is made of calls
+// all far under 10 ms), and in a bounded SharedArrayBuffer the calls that took 10
+// ms or more and the calls that came 10 ms or more (plus one render quantum) after
+// the previous one ended (to say where the worst ones were, and for the time
+// between calls). Nothing of audioring or of the page's sound path changes but
+// one option in web/audio.js that hands the buffer to the node when the test set
+// window.__wctrAudioProbe.
+//
+// Resolution: Date.now() steps by 1 ms (Chromium and Firefox alike, measured), so
+// a call's duration is read to within 1 ms either way, and the sum of N calls over
+// a quantum is exact to within N ms (and that on average much less: the errors
+// cancel). The number of such calls is kept to say so (OverCalls).
+//
+// What the probe cannot separate: time our own main thread or workers take from
+// the audio thread (CPU contention, a stall of the page) reads as time "between"
+// calls, as does a host that does not run the thread. The AudioContext's state is
+// recorded separately (a suspend is not a quiet thread).
 //
 // Buffer (Float64Array): [0] records kept, [1] overflow flag, [2] a busy-wait to
 // plant in the next process() call (ms; the verification test's fault), [3]
 // calls made, [4] end of the last call, [5] start of the last call (greater than
-// [4] while a call is running), then from [8] triples (start, end, previous end).
+// [4] while a call is running), [6] sum over all calls of the time beyond one
+// quantum, [7] calls that took longer than a quantum, [8] ms the AudioContext was
+// not running (a page-side poller), [9] and [10] a fault to plant: [9] ms added to
+// each of the next [10] calls, then from [16] triples (start, end, previous end).
 const (
 	probeRecords  = 2048
-	probeHeader   = 8
+	probeHeader   = 16
 	probeSlowMs   = 10.0 // a call this long, or a gap this far past one quantum, is kept
 	probeModuleJS = `;(() => {
 const N = %d, HDR = %d;
@@ -56,12 +72,16 @@ globalThis.registerProcessor = (name, cls) => {
       if (!p) return super.process(inputs, outputs, parameters);
       const t0 = Date.now();
       p[5] = t0;
-      const busy = p[2];
-      if (busy > 0) { p[2] = 0; while (Date.now() - t0 < busy) {} }
+      let busy = p[2];
+      if (busy > 0) p[2] = 0;
+      if (p[10] > 0) { p[10] -= 1; busy += p[9]; }
+      if (busy > 0) { while (Date.now() - t0 < busy) {} }
       const r = super.process(inputs, outputs, parameters);
       const t1 = Date.now();
       p[4] = t1;
       p[3] += 1;
+      const q = 128000 / sampleRate;
+      if (t1 - t0 > q) { p[6] += t1 - t0 - q; p[7] += 1; }
       const prev = this.__prevEnd;
       if (t1 - t0 >= %g || (prev && t0 - prev >= %g + 128000 / sampleRate)) {
         const n = p[0];
@@ -80,10 +100,22 @@ globalThis.registerProcessor = (name, cls) => {
 
 // probeSetupJS sets window.__wctrAudioProbe: the buffer the page hands
 // to the node.
+// It also starts the poller that adds to [8] the time the AudioContext was not
+// running (suspended or interrupted), judged at the end of each 10 ms tick; a page
+// stalled for a while is not counted as stopped when the context ran.
 func probeSetupJS() string {
 	return fmt.Sprintf(`window.__wctrAudioProbe = (() => {
   const sab = new SharedArrayBuffer(8 * (%d + 3 * %d));
-  return { sab, f64: new Float64Array(sab) };
+  const f64 = new Float64Array(sab);
+  let last = performance.now();
+  const tick = setInterval(() => {
+    const now = performance.now(), dt = now - last;
+    last = now;
+    const a = window.__wctrAudio;
+    const st = a && a.state ? a.state() : "none";
+    if (st === "suspended" || st === "interrupted") f64[8] += dt;
+  }, 10);
+  return { sab, f64, tick };
 })();`, probeHeader, probeRecords)
 }
 
@@ -124,24 +156,30 @@ func probeRoute(t *testing.T) string {
 }
 
 // probeRec is one kept call: its start and end and the end of the call before
-// (0 when the call before was not kept), in epoch ms.
+// (0 for a node's first call only: the previous end is kept whether or not the
+// previous call was), in epoch ms.
 type probeRec struct{ Start, End, PrevEnd float64 }
 
-// probeRead is what the buffer holds.
+// probeRead is what the buffer holds. Over, OverCalls and StoppedMs are running
+// sums since the buffer was made: a window is the difference of two reads.
 type probeRead struct {
 	Calls     float64 // process() calls made
 	Overflow  bool    // records were dropped
 	LastStart float64
 	LastEnd   float64
+	Over      float64 // ms beyond one quantum, summed over all calls
+	OverCalls float64 // calls that took longer than a quantum
+	StoppedMs float64 // ms the AudioContext was not running
 	Recs      []probeRec
 }
 
-const probeReadJS = `() => {
+var probeReadJS = fmt.Sprintf(`() => {
   const pr = window.__wctrAudioProbe;
   if (!pr) return null;
   const p = pr.f64, n = p[0];
-  return { calls: p[3], overflow: p[1] !== 0, lastEnd: p[4], lastStart: p[5], recs: Array.from(p.subarray(8, 8 + 3 * n)) };
-}`
+  return { calls: p[3], overflow: p[1] !== 0, lastEnd: p[4], lastStart: p[5], over: p[6], overCalls: p[7], stopped: p[8],
+    recs: Array.from(p.subarray(%d, %d + 3 * n)) };
+}`, probeHeader, probeHeader)
 
 // readProbe reads the buffer through eval (the page's Evaluate).
 func readProbe(eval func(js string) (any, error)) (probeRead, error) {
@@ -158,6 +196,9 @@ func readProbe(eval func(js string) (any, error)) (probeRead, error) {
 		Overflow  bool      `json:"overflow"`
 		LastEnd   float64   `json:"lastEnd"`
 		LastStart float64   `json:"lastStart"`
+		Over      float64   `json:"over"`
+		OverCalls float64   `json:"overCalls"`
+		Stopped   float64   `json:"stopped"`
 		Recs      []float64 `json:"recs"`
 	}
 	if err := json.Unmarshal(raw, &j); err != nil {
@@ -166,7 +207,7 @@ func readProbe(eval func(js string) (any, error)) (probeRead, error) {
 	if len(j.Recs)%3 != 0 {
 		return probeRead{}, fmt.Errorf("a record buffer of %d numbers", len(j.Recs))
 	}
-	rd := probeRead{Calls: j.Calls, Overflow: j.Overflow, LastEnd: j.LastEnd, LastStart: j.LastStart}
+	rd := probeRead{Calls: j.Calls, Overflow: j.Overflow, LastEnd: j.LastEnd, LastStart: j.LastStart, Over: j.Over, OverCalls: j.OverCalls, StoppedMs: j.Stopped}
 	for i := 0; i < len(j.Recs); i += 3 {
 		rd.Recs = append(rd.Recs, probeRec{j.Recs[i], j.Recs[i+1], j.Recs[i+2]})
 	}
@@ -174,19 +215,25 @@ func readProbe(eval func(js string) (any, error)) (probeRead, error) {
 }
 
 // probeLoss is what the record says about [from, to] (epoch ms): the time lost
-// inside our process() calls and the time the thread did not call us at all
-// (each gap less the one render quantum a healthy gap holds), with the epoch ms
-// of the worst event of each kind.
+// inside our process() calls (beyond one quantum, all calls) and the time the
+// thread did not call us (each gap less the one render quantum a healthy gap
+// holds), with the epoch ms of the worst event of each kind, the calls over a
+// quantum (the clock's resolution error is up to 1 ms for each) and the ms the
+// AudioContext was not running.
 type probeLoss struct {
 	InsideMs, BetweenMs float64
 	InsideAt, BetweenAt float64
+	StoppedMs           float64
+	OverCalls           int
 	Calls               int
 }
 
-// probeLossOf reads a record for the window. A buffer that saw no call, or that
+// probeLossOf reads a record for the window. base is the read taken when the
+// window opened (the zero value for a buffer made at its start): the running sums
+// are cumulative, so a window is a difference. A buffer that saw no call, or that
 // dropped records, is an error: a missing record is not time between calls.
 // quantumMs is one render quantum (128 frames) at the context's rate.
-func probeLossOf(rd probeRead, from, to, quantumMs float64) (probeLoss, error) {
+func probeLossOf(rd, base probeRead, from, to, quantumMs float64) (probeLoss, error) {
 	var l probeLoss
 	if rd.Calls <= 0 {
 		return l, fmt.Errorf("process() was never called while the probe was loaded")
@@ -230,6 +277,11 @@ func probeLossOf(rd probeRead, from, to, quantumMs float64) (probeLoss, error) {
 			l.BetweenAt = max(rd.LastEnd, from)
 		}
 	}
+	// The running sums count every call, the records only the long ones (and tell
+	// when): the larger is the time lost inside, never their sum.
+	l.InsideMs = max(l.InsideMs, rd.Over-base.Over)
+	l.OverCalls = int(rd.OverCalls - base.OverCalls)
+	l.StoppedMs = max(0, rd.StoppedMs-base.StoppedMs)
 	l.Calls = int(rd.Calls)
 	return l, nil
 }
@@ -243,8 +295,9 @@ func clockAt(ms float64) string {
 }
 
 // soakOutcome is a run's verdict on lost output: pass, fail, or inconclusive (more
-// than the bound lost in all, none of it inside our process(): the audio thread
-// was not scheduled, and the run says nothing about our code either way).
+// than the bound lost in all, but time between process() calls accounts for it to
+// within the bound, none of it inside our process() and the context running: the
+// cause is not established, and the run says nothing about our code either way).
 type soakOutcome int
 
 const (
@@ -257,8 +310,8 @@ func (o soakOutcome) String() string {
 	return [...]string{"pass", "inconclusive", "fail"}[o]
 }
 
-// maxProbeRuns is how many fresh-page runs one test makes to get a complete
-// measurement.
+// maxProbeRuns is how many runs, each in a fresh browser, one test makes to get a
+// conclusive measurement.
 const maxProbeRuns = 3
 
 // measureUntilConclusive makes up to max runs (numbered from 1), each on a fresh
@@ -287,13 +340,15 @@ func runUntilConclusive(t *testing.T, body func(t *testing.T) soakOutcome) {
 		return out
 	})
 	if final == outcomeInconclusive {
-		t.Error(notScheduledMsg(maxProbeRuns))
+		t.Error(inconclusiveMsg(maxProbeRuns))
 	}
 }
 
-// notScheduledMsg is the failure of max inconclusive runs.
-func notScheduledMsg(runs int) string {
-	return fmt.Sprintf("%d runs on a fresh page each lost more than %.0f ms of output with no more than %.0f ms of it inside process(): the sound thread was not scheduled (the host did not run it), so the lane cannot say whether the mixer keeps pace", runs, lostOutputBoundMs, lostOutputBoundMs)
+// inconclusiveMsg is the failure of max inconclusive runs. It says what was
+// measured and that the cause was not: a host that did not run the thread, load
+// from our own page and a scheduler are not told apart.
+func inconclusiveMsg(runs int) string {
+	return fmt.Sprintf("%d runs, each in a fresh browser, lost more than %.0f ms of output each, with time lost between process() calls (cause not established) accounting for it to within %.0f ms and no more than %.0f ms inside process(): the lane cannot say whether the mixer keeps pace", runs, lostOutputBoundMs, lostOutputBoundMs, lostOutputBoundMs)
 }
 
 // probeLine is the part of the SOUND line that answers where the time went.
@@ -304,8 +359,8 @@ func probeLine(r soakResult) string {
 	if !r.ProbeOK {
 		return fmt.Sprintf(", probe: no record (%s)", r.ProbeNote)
 	}
-	return fmt.Sprintf(", probe: lost inside process() %.1f ms (worst at %s), between calls %.1f ms (worst at %s), %d calls",
-		r.InsideMs, clockAt(r.InsideAt), r.BetweenMs, clockAt(r.BetweenAt), r.ProbeCalls)
+	return fmt.Sprintf(", probe: lost inside process() %.1f ms (worst at %s), between calls %.1f ms (worst at %s), unattributed %.1f ms, context not running %.1f ms, %d calls (%d calls over a quantum: clock step 1 ms, up to that many ms either way)",
+		r.InsideMs, clockAt(r.InsideAt), r.BetweenMs, clockAt(r.BetweenAt), r.LostMs-r.InsideMs-r.BetweenMs, r.StoppedMs, r.ProbeCalls, r.OverCalls)
 }
 
 // Verify the instrument in a real worklet: a 150 ms busy loop planted in
@@ -333,6 +388,7 @@ func TestAudioProbeSeesWhereTimeIsLost(t *testing.T) {
 	a.until("the voices node did not attach", `() => window.__wctrAudio.stats().some((s) => s.attached && s.voices)`, 30*time.Second)
 	a.until("the mixer painted nothing", `() => window.__wctrAudio.stats().some((s) => s.painted > 0)`, 15*time.Second)
 	instrumentCheck(t, a.eval, 128000/a.contextRate())
+	plantedVerdicts(t, "chromium/probe", a.eval, func() reading { return streamReading(t, a.page) })
 }
 
 // instrumentCheck plants the two faults in a page that plays through the probe
@@ -343,6 +399,10 @@ func instrumentCheck(t *testing.T, ev func(js string) any, quantum float64) {
 	eval := func(js string) (any, error) { return ev(js), nil }
 	window := func(what string, fault func()) probeLoss {
 		time.Sleep(time.Second)
+		base, err := readProbe(eval)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
 		from := float64(time.Now().UnixMilli())
 		fault()
 		time.Sleep(time.Second)
@@ -350,11 +410,11 @@ func instrumentCheck(t *testing.T, ev func(js string) any, quantum float64) {
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
-		l, err := probeLossOf(rd, from, float64(time.Now().UnixMilli()), quantum)
+		l, err := probeLossOf(rd, base, from, float64(time.Now().UnixMilli()), quantum)
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
-		t.Logf("%s: inside %.0f ms at %s, between %.0f ms at %s, %d calls", what, l.InsideMs, clockAt(l.InsideAt), l.BetweenMs, clockAt(l.BetweenAt), l.Calls)
+		t.Logf("%s: inside %.0f ms at %s, between %.0f ms at %s, context not running %.0f ms, %d calls (%d over a quantum)", what, l.InsideMs, clockAt(l.InsideAt), l.BetweenMs, clockAt(l.BetweenAt), l.StoppedMs, l.Calls, l.OverCalls)
 		return l
 	}
 	// Nothing planted: nothing to see.
@@ -370,7 +430,73 @@ func instrumentCheck(t *testing.T, ev func(js string) any, quantum float64) {
 	susp := window("planted 250 ms suspend", func() {
 		ev(`() => { window.__wctrAudio.suspendFor(250); return true; }`)
 	})
-	if susp.BetweenMs < 200 || susp.InsideMs > 100 {
-		t.Errorf("a context suspended for 250 ms reads %.0f ms between calls and %.0f inside", susp.BetweenMs, susp.InsideMs)
+	if susp.BetweenMs < 200 || susp.InsideMs > 100 || susp.StoppedMs < 200 {
+		t.Errorf("a context suspended for 250 ms reads %.0f ms between calls, %.0f inside and %.0f not running", susp.BetweenMs, susp.InsideMs, susp.StoppedMs)
+	}
+	// The probe's limit, measured and not asserted: a 300 ms stall of the PAGE's
+	// main thread. The worklet runs on its own thread, so a stall of the main
+	// thread alone is expected to lose no sound and to read as nothing; a load that
+	// does take the audio thread's CPU reads as time between calls.
+	window("planted 300 ms stall of the page's main thread", func() {
+		ev(`() => { const e = Date.now() + 300; while (Date.now() < e) {} return true; }`)
+	})
+	// Faults made of calls all under the record's 10 ms: 400 calls of 5 ms (2 s of
+	// them, back to back) and 150 calls of 7 ms. Their time is inside our calls.
+	sus := window("planted 5 ms in each of 400 calls", func() {
+		ev(`() => { const p = window.__wctrAudioProbe.f64; p[9] = 5; p[10] = 400; return true; }`)
+		time.Sleep(2 * time.Second)
+	})
+	if sus.InsideMs < 500 {
+		t.Errorf("5 ms in each of 400 calls reads %.0f ms inside", sus.InsideMs)
+	}
+	short := window("planted 7 ms in each of 150 calls", func() {
+		ev(`() => { const p = window.__wctrAudioProbe.f64; p[9] = 7; p[10] = 150; return true; }`)
+	})
+	if short.InsideMs < 400 {
+		t.Errorf("7 ms in each of 150 calls reads %.0f ms inside", short.InsideMs)
+	}
+}
+
+// plantedFault is one fault to put in a page that plays through the probe, and
+// the time to keep watching after it.
+type plantedFault struct {
+	name  string
+	plant string // JS run in the page
+	watch time.Duration
+}
+
+var plantedFaults = []plantedFault{
+	{"suspended-250ms", `() => { window.__wctrAudio.suspendFor(250); return true; }`, time.Second},
+	{"5ms-in-each-of-400-calls", `() => { const p = window.__wctrAudioProbe.f64; p[9] = 5; p[10] = 400; return true; }`, 3 * time.Second},
+	{"7ms-in-each-of-150-calls", `() => { const p = window.__wctrAudioProbe.f64; p[9] = 7; p[10] = 150; return true; }`, 2 * time.Second},
+	{"one-150ms-busy-loop", `() => { window.__wctrAudioProbe.f64[2] = 150; return true; }`, time.Second},
+}
+
+// plantedVerdicts puts each fault in a page playing a voices stream through the
+// probe and holds the PROBED verdict (soakJudge) to it: each must FAIL, whatever
+// the browser. stream reads the page's first stream; ev runs JS in it. The
+// verdict of a fault the rule lets go is the test's failure.
+func plantedVerdicts(t *testing.T, tag string, ev func(js string) any, stream func() reading) {
+	t.Helper()
+	read := func() (probeRead, error) { return readProbe(func(js string) (any, error) { return ev(js), nil }) }
+	for _, f := range plantedFaults {
+		sk := newSoakRunning(tag+"/planted-"+f.name, stream())
+		sk.setProbe(read)
+		keep := func(d time.Duration) {
+			for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(60 * time.Millisecond) {
+				sk.note(stream())
+			}
+		}
+		keep(time.Second)
+		ev(f.plant)
+		keep(f.watch)
+		r := sk.result()
+		out, bad := soakJudge(r)
+		t.Logf("planted %s: verdict %v: %s", f.name, out, soakLine(r))
+		if out != outcomeFail {
+			t.Errorf("planted fault %s: verdict %v, want fail (lost %.1f ms, inside %.1f, between %.1f, context not running %.1f)", f.name, out, r.LostMs, r.InsideMs, r.BetweenMs, r.StoppedMs)
+		} else {
+			t.Logf("planted %s refused as it should be: %v", f.name, bad)
+		}
 	}
 }

@@ -73,9 +73,9 @@ func runQuakeAudioFirefox(t *testing.T) soakOutcome {
 	time.Sleep(2 * time.Second)
 	sk := newSoak("firefox/quake", tabReading(b))
 	sk.noteFPS(fps)
-	sk.probe = func() (probeRead, error) {
+	sk.setProbe(func() (probeRead, error) {
 		return readProbe(func(js string) (any, error) { return b.page.Evaluate(js) })
-	}
+	})
 	requireSignal(t, "firefox quake", secs, func() float64 {
 		r := tabReading(b)
 		sk.note(r)
@@ -124,5 +124,6 @@ func TestAudioProbeFirefox(t *testing.T) {
 	}
 	t.Logf("firefox context rate %.0f Hz, Date.now() step in the page: %v ms", rate, b.eval(`() => { const a = Date.now(); let b = a; while (b === a) b = Date.now(); return b - a; }`))
 	instrumentCheck(t, b.eval, 128000/rate)
+	plantedVerdicts(t, "firefox", b.eval, func() reading { return tabReading(b) })
 	b.must("wctr rm -f qp", 0)
 }

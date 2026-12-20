@@ -24,11 +24,12 @@ import (
 // level is the ratio between them. Quake's menu makes a sound on every
 // ArrowDown and ArrowUp, which the test presses to have a signal.
 //
-// The 100 ms bound is held against the time lost inside our process() calls. A
-// run that lost more in all, but not more than that inside, is inconclusive (the
-// sound thread was not scheduled): it is measured again on a fresh browser, at
-// most maxProbeRuns times in all; one complete run within the bound passes, and
-// all inconclusive fails.
+// The 100 ms bound is held against the time lost inside our process() calls, the
+// time the context was not running, and the loss that time between calls does not
+// explain (soakJudge). A run that lost more in all, all of it between calls to
+// within the bound, is inconclusive (cause not established): it is measured
+// again in a fresh browser, at most maxProbeRuns times in all; one conclusive run
+// within the bound passes, and all inconclusive fails.
 func TestQuakeAudioPane(t *testing.T) {
 	if os.Getenv("E2E_GPU") != "1" || os.Getenv("E2E_URL") != "" {
 		t.Skip("set E2E_GPU=1 on a lane with WebGPU")
@@ -125,7 +126,7 @@ func runQuakeAudioPane(t *testing.T) soakOutcome {
 	// its word is always 0), measured from here to the end as the frames rendered
 	// against the page's clock.
 	sk := newSoak("chromium/pane", streamReading(t, page))
-	sk.probe = func() (probeRead, error) { return readProbe(func(js string) (any, error) { return page.Evaluate(js) }) }
+	sk.setProbe(func() (probeRead, error) { return readProbe(func(js string) (any, error) { return page.Evaluate(js) }) })
 	watchUnderruns(t, page) // the page's underrun word: always 0 for this voices stream, kept for ring streams
 	var engineWorker, gpuHostWorker playwright.Worker
 	for _, w := range page.Workers() {

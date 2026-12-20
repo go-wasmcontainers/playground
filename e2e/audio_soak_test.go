@@ -62,7 +62,17 @@ type soundSoak struct {
 	lastAt time.Time
 	// probe reads the audio thread's record of its process() calls (audio_probe_test.go);
 	// nil when the page has no probe loaded.
-	probe func() (probeRead, error)
+	probe     func() (probeRead, error)
+	probeBase probeRead // the record when the probe was set: its running sums start there
+}
+
+// setProbe loads the probe's reader and reads the record as it stands: the
+// probe's sums are cumulative, and this soak's window opens now.
+func (s *soundSoak) setProbe(read func() (probeRead, error)) {
+	s.probe = read
+	if rd, err := read(); err == nil {
+		s.probeBase = rd
+	}
 }
 
 func newSoak(lane string, r reading) *soundSoak {
@@ -227,9 +237,11 @@ type soakResult struct {
 	BaseLatencyMs float64 `json:"baseLatencyMs"`
 	NeverRendered bool    `json:"neverRendered"` // the worklet's frame counter never moved with the page's clock
 	// The audio thread's own record (audio_probe_test.go): ms lost INSIDE our
-	// process() calls and ms the thread did not call us BETWEEN them, with the
-	// epoch ms of the worst of each. ProbeWanted: the soak loaded a probe;
-	// ProbeOK: its record is complete (ProbeNote says why not).
+	// process() calls (beyond one quantum, every call) and ms the thread did not
+	// call us BETWEEN them, with the epoch ms of the worst of each; the calls over
+	// a quantum (the clock step's error is up to 1 ms each) and the ms the context
+	// was not running. ProbeWanted: the soak loaded a probe; ProbeOK: its record is
+	// complete (ProbeNote says why not).
 	ProbeWanted bool    `json:"probeWanted"`
 	ProbeOK     bool    `json:"probeOK"`
 	ProbeNote   string  `json:"probeNote,omitempty"`
@@ -238,6 +250,8 @@ type soakResult struct {
 	BetweenMs   float64 `json:"betweenMs"`
 	InsideAt    float64 `json:"insideAt"`
 	BetweenAt   float64 `json:"betweenAt"`
+	OverCalls   int     `json:"overCalls"`
+	StoppedMs   float64 `json:"stoppedMs"`
 	// Timeline is one point a second; Played over Written shows whether the
 	// worklet consumed faster than the mixer wrote (a drift) or the mixer paused
 	// (a slow tic).
@@ -291,13 +305,14 @@ func (s *soundSoak) readProbe(res *soakResult) {
 		res.ProbeNote = err.Error()
 		return
 	}
-	l, err := probeLossOf(rd, float64(s.t0.UnixMilli()), float64(s.lastAt.UnixMilli()), 128000/s.last.CtxRate)
+	l, err := probeLossOf(rd, s.probeBase, float64(s.t0.UnixMilli()), float64(s.lastAt.UnixMilli()), 128000/s.last.CtxRate)
 	if err != nil {
 		res.ProbeNote = err.Error()
 		return
 	}
 	res.ProbeOK, res.ProbeCalls = true, l.Calls
 	res.InsideMs, res.BetweenMs, res.InsideAt, res.BetweenAt = l.InsideMs, l.BetweenMs, l.InsideAt, l.BetweenAt
+	res.OverCalls, res.StoppedMs = l.OverCalls, l.StoppedMs
 }
 
 // soakVerdict names what a soak's numbers fail: the underruns the user hears on
@@ -309,13 +324,21 @@ func soakVerdict(r soakResult) []string {
 	return bad
 }
 
+// soakStoppedMs is how long the AudioContext may have been not running before a
+// soak fails for it: a suspend is not a quiet thread.
+const soakStoppedMs = 50.0
+
 // soakJudge is the verdict with its third value. On a voices stream carrying a
-// probe, the 100 ms bound is held against the time lost INSIDE our process()
-// calls, exactly as the whole loss is held without one. A run that lost more than
-// the bound in all but no more than that inside is INCONCLUSIVE: the sound thread
-// was not scheduled, which says nothing about our code, and the caller measures
-// again on a fresh page. A record that is missing or overflowed fails: it is never
-// time between calls.
+// probe, the 100 ms bound is held three ways: against the time lost inside our
+// process() calls (over one quantum, every call), against the time the
+// AudioContext was not running (50 ms), and against the part of the loss that
+// time between process() calls does not explain (lost less between). A run that
+// lost more than the bound in all, with between-call time accounting for it to
+// within the bound, is INCONCLUSIVE: the cause of that time is not established (a
+// host that did not run the thread, but also load from our own main thread or
+// workers, which the probe cannot tell apart), and the caller measures again in a
+// fresh browser. A record that is missing or overflowed fails: it is never time
+// between calls.
 func soakJudge(r soakResult) (soakOutcome, []string) {
 	var bad []string
 	inconclusive := false
@@ -331,7 +354,14 @@ func soakJudge(r soakResult) (soakOutcome, []string) {
 		case r.ProbeWanted:
 			if r.InsideMs > lostOutputBoundMs {
 				bad = append(bad, fmt.Sprintf("%.0f ms lost inside process() (bound %.0f ms); %s", r.InsideMs, lostOutputBoundMs, lost))
-			} else if r.LostMs > lostOutputBoundMs {
+			}
+			if r.StoppedMs > soakStoppedMs {
+				bad = append(bad, fmt.Sprintf("the AudioContext was not running for %.0f ms (bound %.0f ms); %s", r.StoppedMs, soakStoppedMs, lost))
+			}
+			if un := r.LostMs - r.BetweenMs; un > lostOutputBoundMs {
+				bad = append(bad, fmt.Sprintf("%.0f ms of the loss is not explained by time between process() calls (lost %.0f ms, between calls %.0f ms, inside process() %.0f ms; bound %.0f ms); %s", un, r.LostMs, r.BetweenMs, r.InsideMs, lostOutputBoundMs, lost))
+			}
+			if len(bad) == 0 && r.LostMs > lostOutputBoundMs {
 				inconclusive = true
 			}
 		case r.LostMs > lostOutputBoundMs:
@@ -417,8 +447,8 @@ func (s *soundSoak) finish(t *testing.T) soakOutcome {
 	}
 	out, bad := soakJudge(r)
 	if out == outcomeInconclusive {
-		t.Logf("INCONCLUSIVE: %.0f ms lost in all, %.0f ms of it inside process() (bound %.0f ms): the sound thread was not scheduled; measuring again on a fresh page",
-			r.LostMs, r.InsideMs, lostOutputBoundMs)
+		t.Logf("INCONCLUSIVE: %.0f ms lost in all (bound %.0f ms), %.0f ms inside process(), %.0f ms between process() calls, %.0f ms unattributed; time lost between calls, cause not established; measuring again in a fresh browser",
+			r.LostMs, lostOutputBoundMs, r.InsideMs, r.BetweenMs, r.LostMs-r.InsideMs-r.BetweenMs)
 	}
 	for _, b := range bad {
 		t.Error(b)
