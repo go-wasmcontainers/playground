@@ -1,4 +1,5 @@
 /_site
+/mirror
 *.test
 *.out
 cov.txt

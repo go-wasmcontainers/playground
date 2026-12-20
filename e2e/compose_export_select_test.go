@@ -85,7 +85,12 @@ func (d dash) findNodes(labels ...string) map[string]point {
 }
 
 // selectAt clicks where findNodes saw the container and requires the pane to
-// show it, so a layout that moved is an error and not a click on nothing.
+// show it, so a layout that moved is an error and not a click on nothing. It
+// proves the click only when the pane did not already name the container. The
+// scan leaves the last container it found selected, so when that is the one
+// asked for (the first call after findNodes may be), the pane names it
+// whatever the click did, and it is the download check, not selectAt, that
+// would reveal a moved layout.
 func (d dash) selectAt(p point, label string) {
 	d.t.Helper()
 	g := d.state().Boxes["topology.graph"]
