@@ -298,60 +298,6 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # TEMPORARY (engine#84): six separate macOS runners, each running the same
-  # selection as the GPU lane (so the pane has the same preceding load; its
-  # run inside the suite is the first), then the pane alone a second time.
-  # Each job prints the runner image, the load and the pane's loss and lag.
-  pane-sample:
-    name: Pane sample ${{ matrix.n }} (macOS)
-    runs-on: macos-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        n: [1, 2, 3, 4, 5, 6]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with: { go-version: '1.27.5' }
-      - uses: actions/setup-node@v7
-        with: { node-version: 22 }
-      - name: Playwright driver and Chromium
-        shell: bash
-        run: |
-          echo "PLAYWRIGHT_DRIVER_PATH=$RUNNER_TEMP/pwdriver" >> "$GITHUB_ENV"
-          echo "PLAYWRIGHT_NODEJS_PATH=$(command -v node)" >> "$GITHUB_ENV"
-          go run ./cmd/site playwright-driver --dir "$RUNNER_TEMP/pwdriver"
-          PLAYWRIGHT_DRIVER_PATH="$RUNNER_TEMP/pwdriver" PLAYWRIGHT_NODEJS_PATH="$(command -v node)" \
-            go run github.com/mxschmitt/playwright-go/cmd/playwright install --with-deps chromium
-      - name: runner
-        shell: bash
-        run: echo "image $ImageOS $ImageVersion"; sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; uptime
-      - name: go test -tags e2e (the GPU lane's selection, then the pane again)
-        shell: bash
-        env:
-          E2E_GPU: "1"
-          E2E_GPU_REAL: "1"
-          E2E_AUDIO_REPORT: ${{ runner.temp }}/audio.jsonl
-        run: |
-          go test -tags e2e -count=1 -v -run '^(TestGPU(SurfaceInput)?|TestQuake(Soak|MenuMouse|Audio|AudioPane|SteadyState)?|TestPaneFrameRate|TestPaneRunRmCycles)$' -timeout 30m ./e2e/ > "$RUNNER_TEMP/suite.log" 2>&1 && status=0 || status=$?
-          echo "=== suite: exit $status"; uptime
-          grep -n -e 'SOUND ' -e ' LAG ' -e 'LOOPLAG' -e 'BUSY ' -e 'HOSTCALL' -e '--- FAIL' "$RUNNER_TEMP/suite.log" || true
-          go test -tags e2e -count=1 -v -run '^TestQuakeAudioPane$' -timeout 10m ./e2e/ > "$RUNNER_TEMP/pane.log" 2>&1 && status2=0 || status2=$?
-          echo "=== pane again: exit $status2"; uptime
-          grep -n -e 'SOUND ' -e ' LAG ' -e 'LOOPLAG' -e 'BUSY ' -e 'HOSTCALL' -e '--- ' "$RUNNER_TEMP/pane.log" || true
-          exit $((status + status2))
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: pane-sample-${{ matrix.n }}
-          path: |
-            ${{ runner.temp }}/audio.jsonl
-            ${{ runner.temp }}/suite.log
-            ${{ runner.temp }}/pane.log
-          retention-days: 7
-          if-no-files-found: ignore
-
   # The quake image in the real Firefox (e2e/firefox_test.go, go-wasmcontainers/
   # playground#56: exit 134 at the second frame, "Canvas not configured").
   # Playwright's Firefox does not start on every runner, so the lane drives the
