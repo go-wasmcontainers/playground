@@ -204,12 +204,6 @@ require (
 	oras.land/oras-go/v2 v2.7.0 // indirect
 )
 
-// connect/v2 v2.2.0 does not build for GOOS=js: it sets four fields of
-// coder/websocket's DialOptions that do not exist on js. The `go vet` step for
-// js in job `test (native)` of ci.yml (GOOS=js GOARCH=wasm go vet ./cmd/engine)
-// compiles it.
-exclude connectrpc.com/connect/v2 v2.2.0
-
 tool (
 	github.com/go-fileshare/explorer
 	github.com/go-fileshare/fileshare
