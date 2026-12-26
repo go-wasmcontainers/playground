@@ -29,6 +29,13 @@
   const uc = q.get("uc") || DEFAULT_UC;
   const nonce = location.hash.slice(1);
   history.replaceState(null, "", location.pathname + location.search); // the nonce leaves the URL
+  // Framed, this page would greet the shell for whoever framed it, with a
+  // nonce they chose: it is a tab of its own, or nothing. (The service
+  // worker's frame-ancestors says so too, but not on a first load.)
+  if (window.top !== window) {
+    fail("This page shows a container's port and does not work in a frame. Open the port again from the playground.");
+    return;
+  }
   if (!ID.test(sid) || !ID.test(nonce) || !Number.isInteger(port) || port < 1 || port > 65535 ||
     (uc !== DEFAULT_UC && !LOCAL_UC.test(uc))) {
     fail("This link is not a port the playground opened. Open the port again from the playground.");
@@ -45,6 +52,16 @@
   const frame = document.createElement("iframe");
   frame.title = "the container's page on port " + port;
   frame.src = uc + "/shell.html?s=" + encodeURIComponent(sid) + "#" + nonce;
+  // The shell says nothing until asked: hello, once it has loaded. A shell of
+  // an older build ignores it and says ready by itself. Once the shell is
+  // ready, a later load in this frame is some other page (the container's can
+  // navigate it): it is not sent hello. Only hello stops: every answer posted
+  // to the frame below still carries the nonce.
+  frame.addEventListener("load", () => {
+    if (!state.ready) {
+      frame.contentWindow.postMessage({ t: "hello", nonce }, uc);
+    }
+  });
   $("main").appendChild(frame);
 
   // From the shell: ready, then the requests of the container's page.
@@ -57,6 +74,9 @@
       return;
     }
     if (m.t === "ready") {
+      if (state.ready) {
+        return; // the port is open already
+      }
       state.ready = true;
       $("status").textContent = "served by the playground tab, from the engine in it";
       frame.contentWindow.postMessage({ t: "open", nonce, port, path: "/" }, uc);

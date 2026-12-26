@@ -456,11 +456,20 @@ view tab (this origin, not isolated, not frameable)
 - The **shell** (`internal/usercontent`, written by `site usercontent
   --allow <playground origin>`; each `<org>-usercontent` Pages repository
   runs it, so one implementation serves several playgrounds) talks to the
-  pinned origin only, accepts only messages carrying the session's nonce
-  (read from its URL fragment, then removed from it), refuses to run
-  outside that origin (`ancestorOrigins`, else the referrer; its service
-  worker adds `frame-ancestors` once installed, as Pages sends no
-  headers), and caches nothing.
+  pinned origin only and caches nothing. A message counts only when it comes
+  from that origin (`event.origin`), from the framing window itself
+  (`event.source`) and carries the session's nonce (read from the shell's
+  URL fragment, then removed from it; never in a query string).
+- **The handshake.** The shell says nothing until the view sends
+  `{t:"hello", nonce}`, then answers `{t:"ready"}` to the playground's origin,
+  once its service worker is up. Without a session in its URL it needs no
+  service worker and answers `{t:"ping"}` only: that is what the gate drives.
+  Another site framing the shell hears nothing and commands nothing. The
+  embedder is not read from `ancestorOrigins` (Firefox has none) or the
+  referrer; the service worker adds `frame-ancestors` once installed, as
+  Pages sends no headers. A view tab of a build older than the handshake
+  gets no answer from this shell: after 10 s the shell says to update the
+  playground.
 - **What a container may say** is decided in Go (`internal/portroute`,
   fuzzed): methods, paths and header fields bounded; `Cookie`, `Host` and
   forwarding fields from the page dropped, `X-Forwarded-Host/Proto/Prefix`
@@ -489,8 +498,11 @@ view tab (this origin, not isolated, not frameable)
   request for a session it did not issue, or for another port, is refused.
   Each session has its own cookie jar.
 - The **view tab** (`view.html`) is this origin, not cross-origin isolated
-  (it embeds the shell, of another site) and not frameable. It takes the
-  nonce out of its URL at once, and relays between the shell and the
+  (it embeds the shell, of another site) and not frameable: the service
+  worker says `frame-ancestors 'none'`, and on a first load, before it, the
+  page refuses a frame itself. It sends `hello` only until the shell is
+  ready; only `hello` stops, every answer still carries the nonce. It takes
+  the nonce out of its URL at once, and relays between the shell and the
   playground tab over a `BroadcastChannel`. The playground tab answers only
   for the sessions it opened, so two playground tabs never answer for each
   other. Closing the view ends the session.
