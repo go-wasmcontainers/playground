@@ -149,11 +149,22 @@ func handshake(t *testing.T, b playwright.Browser, play, stranger, query string)
 			t.Fatalf("no %s: %s", kind, eval(t, p, "window.got"))
 		}
 	}
-	// silent: after a while, nothing but what is in want was said, and no
-	// port is open.
-	silent := func(t *testing.T, p playwright.Page, want int) {
-		time.Sleep(2 * time.Second)
-		if n := eval(t, p, "window.got.length"); n != fmt.Sprint(want) {
+	// barrier returns once the shell has answered a ping: it takes messages
+	// in order, so whatever was posted to it before has been handled.
+	barrier := func(t *testing.T, p playwright.Page) {
+		say(t, p, "say", "ping", nonce)
+		heard(t, p, "ping")
+	}
+	// silent: what was posted so far got no answer and opened no port: the
+	// shell has said its ready and the barrier's ping, and nothing else.
+	// greeted says the hello has been said already.
+	silent := func(t *testing.T, p playwright.Page, greeted bool) {
+		if !greeted {
+			say(t, p, "say", "hello", nonce)
+			heard(t, p, "ready")
+		}
+		barrier(t, p)
+		if n := eval(t, p, "window.got.map((m) => m.t)"); n != `["ready","ping"]` {
 			t.Fatalf("the shell said %s", eval(t, p, "window.got"))
 		}
 		if n := eval(t, p, "window.inner()"); n != "0" {
@@ -165,19 +176,17 @@ func handshake(t *testing.T, b playwright.Browser, play, stranger, query string)
 		p := open(t, play)
 		say(t, p, "say", "ping", nonce)
 		say(t, p, "say", "open", nonce)
-		silent(t, p, 0)
-		say(t, p, "say", "hello", nonce)
-		heard(t, p, "ready")
-		say(t, p, "say", "ping", nonce)
-		heard(t, p, "ping")
+		silent(t, p, false)
 		say(t, p, "say", "open", nonce)
-		time.Sleep(time.Second)
-		want := "0"
 		if session {
-			want = "1"
+			if _, err := p.WaitForFunction("window.inner() === 1", nil, playwright.PageWaitForFunctionOptions{Timeout: playwright.Float(15000)}); err != nil {
+				t.Fatalf("open opened no port: %v", err)
+			}
+			return
 		}
-		if n := eval(t, p, "window.inner()"); n != want {
-			t.Fatalf("after open, %s frames in the shell, want %s", n, want)
+		barrier(t, p)
+		if n := eval(t, p, "window.inner()"); n != "0" {
+			t.Fatalf("a shell with no session opened a port (%s frames)", n)
 		}
 	})
 
@@ -186,12 +195,16 @@ func handshake(t *testing.T, b playwright.Browser, play, stranger, query string)
 		for _, k := range []string{"hello", "ping", "open"} {
 			say(t, p, "say", k, wrong)
 		}
-		silent(t, p, 0)
+		silent(t, p, false)
+	})
+
+	t.Run("wrong nonce after hello", func(t *testing.T) {
+		p := open(t, play)
 		say(t, p, "say", "hello", nonce)
 		heard(t, p, "ready")
 		say(t, p, "say", "ping", wrong)
 		say(t, p, "say", "open", wrong)
-		silent(t, p, 1)
+		silent(t, p, true)
 	})
 
 	t.Run("another window of the origin", func(t *testing.T) {
@@ -199,36 +212,46 @@ func handshake(t *testing.T, b playwright.Browser, play, stranger, query string)
 		for _, k := range []string{"hello", "ping", "open"} {
 			say(t, p, "sibling", k, nonce)
 		}
-		silent(t, p, 0)
+		silent(t, p, false)
+	})
+
+	t.Run("another window of the origin after hello", func(t *testing.T) {
+		p := open(t, play)
 		say(t, p, "say", "hello", nonce)
 		heard(t, p, "ready")
 		say(t, p, "sibling", "ping", nonce)
 		say(t, p, "sibling", "open", nonce)
-		silent(t, p, 1)
+		silent(t, p, true)
 	})
 
 	// The stranger hears nothing whatever the shell does (the shell speaks to
-	// the playground's origin only); what it must not do is obey.
+	// the playground's origin only); what it must not do is obey. Nothing
+	// tells it when the shell is done, so these two waits are fixed.
 	t.Run("another origin", func(t *testing.T) {
 		p := open(t, stranger)
 		say(t, p, "say", "hello", nonce)
-		time.Sleep(2 * time.Second)
+		time.Sleep(2 * time.Second) // the service worker, were hello obeyed
 		say(t, p, "say", "open", nonce)
-		silent(t, p, 0)
+		time.Sleep(2 * time.Second)
+		if n := eval(t, p, "[window.got.length, window.inner()]"); n != "[0,0]" {
+			t.Fatalf("a stranger was heard: answers and frames %s", n)
+		}
 	})
+
+	shellFrame := func(t *testing.T, p playwright.Page) playwright.Frame {
+		for _, f := range p.Frames() {
+			if strings.Contains(f.URL(), "/shell.html") {
+				return f
+			}
+		}
+		t.Fatal("no shell frame")
+		return nil
+	}
 
 	if !session {
 		t.Run("a playground that never says hello", func(t *testing.T) {
 			p := open(t, play)
-			var shell playwright.Frame
-			for _, f := range p.Frames() {
-				if strings.Contains(f.URL(), "/shell.html") {
-					shell = f
-				}
-			}
-			if shell == nil {
-				t.Fatal("no shell frame")
-			}
+			shell := shellFrame(t, p)
 			// Polled: the shell's CSP refuses the eval of WaitForFunction.
 			deadline := time.Now().Add(20 * time.Second)
 			for {
@@ -237,6 +260,15 @@ func handshake(t *testing.T, b playwright.Browser, play, stranger, query string)
 					t.Fatal(err)
 				}
 				if strings.Contains(txt, "out of date") {
+					// The button the hint names is the one the page shows.
+					app, err := os.ReadFile("../../web/app.js")
+					if err != nil {
+						t.Fatal(err)
+					}
+					const label = `"Reload to update"`
+					if !strings.Contains(txt, label) || !strings.Contains(string(app), label) {
+						t.Fatalf("the hint and web/app.js do not both say %s: %q", label, txt)
+					}
 					break
 				}
 				if time.Now().After(deadline) {
@@ -253,27 +285,49 @@ func handshake(t *testing.T, b playwright.Browser, play, stranger, query string)
 		return
 	}
 
-	// A request that does not come from the service worker is not relayed.
-	t.Run("forged worker message", func(t *testing.T) {
-		p := open(t, play)
-		say(t, p, "say", "hello", nonce)
-		heard(t, p, "ready")
-		var shell playwright.Frame
-		for _, f := range p.Frames() {
-			if strings.Contains(f.URL(), "/shell.html") {
-				shell = f
+	// forge dispatches, in the shell, a request as the service worker would
+	// send it, except for where it says it comes from. With answer, it waits
+	// for what the shell says on the request's port.
+	const forge = `async ([sid, origin, fromWorker, answer]) => {
+		const worker = (await navigator.serviceWorker.ready).active;
+		const c = new MessageChannel();
+		const said = new Promise((done) => {
+			c.port1.onmessage = (e) => done(e.data);
+			setTimeout(() => done(null), 10000);
+		});
+		const data = {t: "req", sid, id: "FORGEDforgedFORGEDforged", port: 8080, method: "GET", path: "/forged", headers: []};
+		navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {data, ports: [c.port2], origin: origin || location.origin, source: fromWorker ? worker : null}));
+		return answer ? await said : null;
+	}`
+	// A request that does not come from this origin's service worker is not
+	// relayed: each case is wrong in one thing only.
+	for _, c := range []struct {
+		name, origin string
+		fromWorker   bool
+	}{
+		{"a worker message without a worker", "", false},
+		{"a worker message of another origin", "https://evil.example", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := open(t, play)
+			say(t, p, "say", "hello", nonce)
+			heard(t, p, "ready")
+			if _, err := shellFrame(t, p).Evaluate(forge, []any{sid, c.origin, c.fromWorker, false}); err != nil {
+				t.Fatal(err)
 			}
-		}
-		if shell == nil {
-			t.Fatal("no shell frame")
-		}
-		if _, err := shell.Evaluate(`(sid) => {
-			const c = new MessageChannel();
-			const data = {t: "req", sid, id: "FORGEDforgedFORGEDforged", port: 8080, method: "GET", path: "/forged", headers: []};
-			navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {data, ports: [c.port2]}));
-		}`, sid); err != nil {
+			silent(t, p, true)
+		})
+	}
+
+	t.Run("a request before hello", func(t *testing.T) {
+		p := open(t, play)
+		got, err := shellFrame(t, p).Evaluate(forge, []any{sid, "", true, true})
+		if err != nil {
 			t.Fatal(err)
 		}
-		silent(t, p, 1)
+		if j, _ := json.Marshal(got); string(j) != `{"status":503,"t":"error"}` {
+			t.Fatalf("before hello the worker was told %s", j)
+		}
+		silent(t, p, false)
 	})
 }

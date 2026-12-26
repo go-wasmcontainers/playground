@@ -56,7 +56,7 @@
   setTimeout(() => {
     if (!greeted) {
       hint = document.createElement("p");
-      hint.textContent = "Waiting for the playground. If this stays, its page is out of date: reload it to take the new build (or close all its tabs), then open the port again.";
+      hint.textContent = "Waiting for the playground. If this stays, its page is out of date: in the playground tab, choose \"Reload to update\" (or close all of its tabs), then open the port again.";
       document.body.appendChild(hint);
     }
   }, HINT_AFTER);

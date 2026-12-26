@@ -498,7 +498,10 @@ view tab (this origin, not isolated, not frameable)
   request for a session it did not issue, or for another port, is refused.
   Each session has its own cookie jar.
 - The **view tab** (`view.html`) is this origin, not cross-origin isolated
-  (it embeds the shell, of another site) and not frameable. It takes the
+  (it embeds the shell, of another site) and not frameable: the service
+  worker says `frame-ancestors 'none'`, and on a first load, before it, the
+  page refuses a frame itself. It sends the nonce only until the shell is
+  ready. It takes the
   nonce out of its URL at once, and relays between the shell and the
   playground tab over a `BroadcastChannel`. The playground tab answers only
   for the sessions it opened, so two playground tabs never answer for each
