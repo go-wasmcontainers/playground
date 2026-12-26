@@ -45,6 +45,9 @@
   const frame = document.createElement("iframe");
   frame.title = "the container's page on port " + port;
   frame.src = uc + "/shell.html?s=" + encodeURIComponent(sid) + "#" + nonce;
+  // The shell says nothing until asked: hello, once it has loaded. A shell of
+  // an older build ignores it and says ready by itself.
+  frame.addEventListener("load", () => frame.contentWindow.postMessage({ t: "hello", nonce }, uc));
   $("main").appendChild(frame);
 
   // From the shell: ready, then the requests of the container's page.
@@ -57,6 +60,9 @@
       return;
     }
     if (m.t === "ready") {
+      if (state.ready) {
+        return; // the port is open already
+      }
       state.ready = true;
       $("status").textContent = "served by the playground tab, from the engine in it";
       frame.contentWindow.postMessage({ t: "open", nonce, port, path: "/" }, uc);

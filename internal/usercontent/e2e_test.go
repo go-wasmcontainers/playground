@@ -80,6 +80,7 @@ window.addEventListener("load", () => {
   shell = document.createElement("iframe");
   shell.src = UC + "/shell.html?s=" + SID + "#" + NONCE;
   shell.style.cssText = "width:600px;height:400px";
+  shell.onload = () => shell.contentWindow.postMessage({t: "hello", nonce: NONCE}, UC);
   document.body.appendChild(shell);
 });
 </script><body></body>`

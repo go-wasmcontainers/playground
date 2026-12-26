@@ -4,9 +4,16 @@
 // own page -- and whose answers it hands back.
 //
 // It talks to exactly one origin, ALLOW (the playground, written in at
-// build time), and accepts from it only messages that carry the session's
-// nonce, which only that view knows: it came in this page's URL fragment.
-// It refuses to run anywhere but inside that origin.
+// build time). A message counts only when it comes from that origin, from
+// the framing window itself, and carries the session's nonce, which only
+// that view knows: it came in this page's URL fragment. It says nothing
+// until that window has sent {t:"hello"}; its answer, {t:"ready"}, goes to
+// ALLOW and nowhere else, so another site framing this page hears nothing
+// and commands nothing.
+//
+// Without a session in its URL it answers the handshake and {t:"ping"} only,
+// and needs no service worker: that is what a gate drives (fleettools
+// secondorigin), in browsers that may have none.
 //
 // What it is not: a boundary against the container's own pages. They are
 // on this origin too and can script this page; what they reach through it
@@ -17,6 +24,7 @@
   const ALLOW = "{{ALLOW}}";
   const ID = /^[A-Za-z0-9_-]{22,64}$/;
   const MAX_PENDING = 256;
+  const HINT_AFTER = 10000;
 
   const sid = new URLSearchParams(location.search).get("s") || "";
   const nonce = location.hash.slice(1);
@@ -25,7 +33,7 @@
     document.body.textContent = "This page shows a container's port, inside the playground (" + ALLOW + "). Refused: " + why;
     throw new Error(why);
   }
-  if (!ID.test(sid) || !ID.test(nonce)) {
+  if ((sid !== "" && !ID.test(sid)) || !ID.test(nonce)) {
     refuse("no session");
   }
   // The fragment is read: it leaves the URL, so nothing on this origin
@@ -34,23 +42,24 @@
   if (window.parent === window) {
     refuse("it is not embedded");
   }
-  // frame-ancestors cannot be sent by a host without headers on the first
-  // load, so the embedder is checked here: ancestorOrigins where the
-  // browser has it, the referrer's origin otherwise.
-  const anc = location.ancestorOrigins;
-  if (anc && anc.length) {
-    if (anc.length !== 1 || anc[0] !== ALLOW) {
-      refuse("embedded by " + anc[anc.length - 1]);
+
+  // greeted: the playground said hello. usable: a port can be opened (the
+  // service worker is up), or there is no session and none will be. "ready"
+  // is said once both hold.
+  let greeted = false;
+  let usable = sid === "";
+  const ready = () => parent.postMessage({ t: "ready", sid }, ALLOW);
+
+  // A playground of an older build never says hello: this page then stays
+  // empty, so it says why.
+  let hint = null;
+  setTimeout(() => {
+    if (!greeted) {
+      hint = document.createElement("p");
+      hint.textContent = "Waiting for the playground. If this stays, its page is out of date: reload it to take the new build (or close all its tabs), then open the port again.";
+      document.body.appendChild(hint);
     }
-  } else {
-    let ref = "";
-    try {
-      ref = new URL(document.referrer).origin;
-    } catch (e) {}
-    if (ref !== ALLOW) {
-      refuse("embedded by another page");
-    }
-  }
+  }, HINT_AFTER);
 
   // request id -> {port: the service worker's, deadline}. An entry leaves
   // when the view ends it, when the service worker gives the request up
@@ -83,32 +92,38 @@
   };
   setInterval(sweep, 10000);
 
-  // From the service worker: a request of the container's page.
-  navigator.serviceWorker.addEventListener("message", (e) => {
-    const m = e.data;
-    const port = e.ports && e.ports[0];
-    if (!port) {
-      return;
-    }
-    if (pending.size >= MAX_PENDING) {
-      sweep(); // room may be held by requests long given up
-    }
-    if (!m || m.t !== "req" || m.sid !== sid || !ID.test(m.id || "") || pending.has(m.id) || pending.size >= MAX_PENDING) {
-      port.postMessage({ t: "error", status: 503 });
-      return;
-    }
-    const id = m.id;
-    pending.set(id, { port, deadline: Date.now() + IDLE });
-    port.onmessage = (ev) => {
-      if (ev.data && ev.data.t === "abort") {
-        drop(id);
+  // From the service worker: a request of the container's page. relay is
+  // called once there is a session.
+  const relay = (workers) => {
+    workers.addEventListener("message", (e) => {
+      if (e.origin !== location.origin || !(e.source instanceof ServiceWorker)) {
+        return;
       }
-    };
-    const transfer = m.body instanceof ArrayBuffer ? [m.body] : [];
-    parent.postMessage({ t: "req", sid, id: m.id, port: m.port, method: m.method, path: m.path, headers: m.headers, body: m.body || null }, ALLOW, transfer);
-  });
+      const m = e.data;
+      const port = e.ports && e.ports[0];
+      if (!port) {
+        return;
+      }
+      if (pending.size >= MAX_PENDING) {
+        sweep(); // room may be held by requests long given up
+      }
+      if (!greeted || !m || m.t !== "req" || m.sid !== sid || !ID.test(m.id || "") || pending.has(m.id) || pending.size >= MAX_PENDING) {
+        port.postMessage({ t: "error", status: 503 });
+        return;
+      }
+      const id = m.id;
+      pending.set(id, { port, deadline: Date.now() + IDLE });
+      port.onmessage = (ev) => {
+        if (ev.data && ev.data.t === "abort") {
+          drop(id);
+        }
+      };
+      const transfer = m.body instanceof ArrayBuffer ? [m.body] : [];
+      parent.postMessage({ t: "req", sid, id: m.id, port: m.port, method: m.method, path: m.path, headers: m.headers, body: m.body || null }, ALLOW, transfer);
+    });
+  };
 
-  // From the view: open a port, or an answer.
+  // From the view: hello, then ping, open a port, or an answer.
   window.addEventListener("message", (e) => {
     if (e.origin !== ALLOW || e.source !== window.parent) {
       return;
@@ -117,10 +132,29 @@
     if (!m || m.nonce !== nonce) {
       return;
     }
+    if (m.t === "hello") {
+      greeted = true;
+      if (hint) {
+        hint.remove();
+      }
+      if (usable) {
+        ready();
+      }
+      return;
+    }
+    if (!greeted) {
+      return;
+    }
+    if (m.t === "ping") {
+      if (typeof m.id === "string" && m.id.length <= 64) {
+        parent.postMessage({ t: "ping", sid, id: m.id }, ALLOW);
+      }
+      return;
+    }
     if (m.t === "open") {
       const port = Number(m.port);
       const path = typeof m.path === "string" ? m.path : "/";
-      if (!Number.isInteger(port) || port < 1 || port > 65535 || path[0] !== "/" || path.length > 8192) {
+      if (!sid || !Number.isInteger(port) || port < 1 || port > 65535 || path[0] !== "/" || path.length > 8192) {
         return;
       }
       frame.src = "/s/" + sid + "/" + port + path;
@@ -147,9 +181,16 @@
     }
   });
 
+  if (sid === "") {
+    return;
+  }
   (async () => {
+    relay(navigator.serviceWorker);
     await navigator.serviceWorker.register("sw.js", { scope: "./" });
     await navigator.serviceWorker.ready;
-    parent.postMessage({ t: "ready", sid }, ALLOW);
+    usable = true;
+    if (greeted) {
+      ready();
+    }
   })().catch((err) => refuse("the service worker: " + err));
 })();

@@ -197,9 +197,11 @@ jobs:
           E2E_PERSIST_REPORT: ${{ runner.temp }}/persist.json
           E2E_DASH_REPORT: ${{ runner.temp }}/dashboard.json
         run: go test -tags e2e -count=1 -v -timeout 25m ./e2e/ > "$RUNNER_TEMP/e2e.log" 2>&1 && status=0 || status=$?; tail -150 "$RUNNER_TEMP/e2e.log"; exit "$status"
-      # The usercontent shell, three local origins, Chromium (Playwright's
-      # Firefox runs no service workers).
+      # The usercontent shell, three local origins. Playwright's Firefox runs
+      # no service workers, so it runs the handshake without a session.
       - name: go test -tags e2e ./internal/usercontent/
+        env:
+          E2E_BROWSERS: chromium firefox
         run: go test -tags e2e -count=1 -v -timeout 5m ./internal/usercontent/ > "$RUNNER_TEMP/uc.log" 2>&1 && status=0 || status=$?; tail -40 "$RUNNER_TEMP/uc.log"; exit "$status"
       - name: measurements
         if: always()
