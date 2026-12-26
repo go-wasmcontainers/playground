@@ -55,7 +55,8 @@
   // The shell says nothing until asked: hello, once it has loaded. A shell of
   // an older build ignores it and says ready by itself. Once the shell is
   // ready, a later load in this frame is some other page (the container's can
-  // navigate it): it is not given the nonce.
+  // navigate it): it is not sent hello. Only hello stops: every answer posted
+  // to the frame below still carries the nonce.
   frame.addEventListener("load", () => {
     if (!state.ready) {
       frame.contentWindow.postMessage({ t: "hello", nonce }, uc);

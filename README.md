@@ -500,9 +500,9 @@ view tab (this origin, not isolated, not frameable)
 - The **view tab** (`view.html`) is this origin, not cross-origin isolated
   (it embeds the shell, of another site) and not frameable: the service
   worker says `frame-ancestors 'none'`, and on a first load, before it, the
-  page refuses a frame itself. It sends the nonce only until the shell is
-  ready. It takes the
-  nonce out of its URL at once, and relays between the shell and the
+  page refuses a frame itself. It sends `hello` only until the shell is
+  ready; only `hello` stops, every answer still carries the nonce. It takes
+  the nonce out of its URL at once, and relays between the shell and the
   playground tab over a `BroadcastChannel`. The playground tab answers only
   for the sessions it opened, so two playground tabs never answer for each
   other. Closing the view ends the session.

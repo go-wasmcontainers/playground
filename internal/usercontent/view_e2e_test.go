@@ -113,7 +113,8 @@ func TestViewTab(t *testing.T) {
 		}
 
 		// The view of this build over a shell of the older one; and, once
-		// that shell is ready, nothing loaded in its place gets the nonce.
+		// that shell is ready, a page loaded in its place is not sent hello
+		// (only hello stops: every answer still carries the nonce).
 		t.Run(name+"/an older shell", func(t *testing.T) {
 			p := open(t, view)
 			until(t, "the view opens the port of an older shell", func() bool {

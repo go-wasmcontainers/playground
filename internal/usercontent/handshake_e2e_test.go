@@ -150,10 +150,18 @@ func handshake(t *testing.T, b playwright.Browser, play, stranger, query string)
 		}
 	}
 	// barrier returns once the shell has answered a ping: it takes messages
-	// in order, so whatever was posted to it before has been handled.
+	// in order, so whatever was posted to it before has been handled. Each
+	// ping has its own id: an earlier one's answer does not do.
+	barriers := 0
 	barrier := func(t *testing.T, p playwright.Page) {
-		say(t, p, "say", "ping", nonce)
-		heard(t, p, "ping")
+		barriers++
+		m := msg("ping", nonce)
+		id := fmt.Sprintf("barrier%d", barriers)
+		m["id"] = id
+		eval(t, p, "(m) => { say(m); }", m)
+		if _, err := p.WaitForFunction("(id) => window.got.some((m) => m.t === 'ping' && m.id === id)", id, playwright.PageWaitForFunctionOptions{Timeout: playwright.Float(15000)}); err != nil {
+			t.Fatalf("no answer to %s: %s", id, eval(t, p, "window.got"))
+		}
 	}
 	// silent: what was posted so far got no answer and opened no port: the
 	// shell has said its ready and the barrier's ping, and nothing else.
