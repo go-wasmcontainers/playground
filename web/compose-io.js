@@ -150,7 +150,8 @@
         }
       }
       // No time limit: a slow read that is valid must not be dropped.
-      if (ahead) {
+      // A later drop's refusal, or a later export's, stays.
+      if (ahead && refused <= mine) {
         const msg = "import: " + (names.length === 1 ? quoted(names[0]) : names.length + " files") + " waiting: an earlier drop is still being read";
         if (typeof window.__wctrPageRefusal === "function") window.__wctrPageRefusal(msg);
         note(msg);
