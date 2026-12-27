@@ -19,24 +19,39 @@
 
   let last = ""; // the last outcome, for the e2e and the status line
 
-  // The files a "not ready" refusal is about, while the dashboard loads.
+  // The files a refusal about the dashboard's state is about, until the
+  // dashboard is ready.
   let waiting = null;
+
+  let refusals = 0; // how many were shown in the header
+
+  // note records the outcome for the page.
+  function note(msg) {
+    last = msg;
+    try { window.dispatchEvent(new CustomEvent("wctr-compose", { detail: msg })); } catch (_) { /* ignored */ }
+  }
+
+  // inView shows a refusal in the dashboard's Topology view, if it is up.
+  function inView(msg) {
+    if (typeof window.__wctrComposeFailed !== "function") return;
+    try { window.__wctrComposeFailed(msg); } catch (_) { /* the view is not up */ }
+  }
 
   // status records the outcome and shows it. A refusal or an error (ok false)
   // goes to the page's header (window.__wctrPageRefusal, app.js), seen whatever
-  // the dashboard shows, and to its Topology view (window.__wctrComposeFailed);
-  // Go reports its own outcomes there directly. An import (ok true) takes the
-  // header's line away; anything else leaves it.
+  // the dashboard shows, and to its Topology view; Go reports its own outcomes
+  // there directly. An import (ok true) takes the header's line away; anything
+  // else leaves it.
   function status(msg, ok) {
-    last = msg;
-    if (ok === false && typeof window.__wctrComposeFailed === "function") {
-      try { window.__wctrComposeFailed(msg); } catch (_) { /* the view is not up */ }
+    if (ok === false) {
+      refusals++;
+      inView(msg);
     }
     if (ok !== undefined) {
       waiting = null;
       if (typeof window.__wctrPageRefusal === "function") window.__wctrPageRefusal(ok ? "" : msg);
     }
-    try { window.dispatchEvent(new CustomEvent("wctr-compose", { detail: msg })); } catch (_) { /* ignored */ }
+    note(msg);
   }
   const refuse = (msg) => status(msg, false);
 
@@ -65,15 +80,19 @@
     return what + "the dashboard is not ready. Drop again once it shows.";
   }
 
-  // The "not ready" line goes when the dashboard is ready, and is replaced when
-  // it fails; a dismissed one stays dismissed.
+  // The "not ready" or "failed" line goes when the dashboard is ready, and says
+  // "failed" when it fails; a dismissed one stays dismissed.
   window.addEventListener("wctr-dashboard", () => {
     const files = waiting;
     const line = document.getElementById("refusal");
     waiting = null;
     if (!files || !line || line.hidden) return;
-    if (window.__wctrDashboard === "failed") refuse(unavailable(files));
-    else window.__wctrPageRefusal("");
+    if (window.__wctrDashboard === "ready") {
+      window.__wctrPageRefusal("");
+      return;
+    }
+    refuse(unavailable(files));
+    waiting = files; // it may yet run, with another engine
   });
 
   async function importFiles(list) {
@@ -81,7 +100,7 @@
     if (files.length === 0) return;
     if (typeof window.__wctrComposeImport !== "function") {
       refuse(unavailable(files));
-      if (!window.__wctrDashboard) waiting = files;
+      if (!/[?&]ui=terminal\b/.test(location.search)) waiting = files;
       return;
     }
     if (files.length > MAX_FILES) return refuse("import: more than " + MAX_FILES + " files");
@@ -91,15 +110,32 @@
       total += f.size;
     }
     if (total > MAX_TOTAL) return refuse("import: over " + MAX_TOTAL + " bytes in all");
-    if (!confirmReplace(files.length)) return refuse("import: cancelled, the files already imported are kept");
+    if (!confirmReplace(files.length)) {
+      // The user's own answer: said in the view, not kept in the header.
+      const msg = "import: cancelled, the files already imported are kept";
+      inView(msg);
+      return note(msg);
+    }
+    const before = refusals;
     const names = [];
     const texts = [];
     for (const f of files) {
       names.push(f.name);
-      texts.push(await f.text());
+      try {
+        texts.push(await f.text());
+      } catch (_) {
+        return refuse("import: " + quoted(f.name) + " could not be read (a folder cannot be imported)");
+      }
     }
-    const err = await window.__wctrComposeImport(names, texts);
-    status(err ? err : "imported " + names.length + " file(s)", !err);
+    let err;
+    try {
+      err = await window.__wctrComposeImport(names, texts);
+    } catch (e) {
+      return refuse("import: failed: " + String((e && e.message) || e).slice(0, 200));
+    }
+    if (err) return refuse(err);
+    // A refusal shown since this import began is newer: it stays.
+    status("imported " + names.length + " file(s)", refusals === before ? true : undefined);
   }
 
   function pick() {
@@ -133,8 +169,7 @@
       status("exported " + a.download);
     } catch (err) {
       // Go has already reported the refusal to the view; keep the page's record.
-      last = String(err);
-      try { window.dispatchEvent(new CustomEvent("wctr-compose", { detail: last })); } catch (_) { /* ignored */ }
+      note(String(err));
     }
   }
 

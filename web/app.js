@@ -49,8 +49,9 @@
     document.body.classList.remove("noticed");
   };
   // A compose import refused (compose-io.js); an empty message takes the line
-  // away. Ctrl+Shift+X dismisses it: a terminal sends nothing for Ctrl+Shift
-  // with a letter, so the shell loses no key.
+  // away. Ctrl+Shift+X dismisses it, and is taken from the page only while the
+  // line is shown: xterm (terminal only) sends nothing for Ctrl+Shift with a
+  // letter, the dashboard's terminal may.
   const refusal = document.getElementById("refusal");
   const announce = document.getElementById("announce");
   // Where the keys go back to: the terminal or the dashboard, once there.
@@ -65,10 +66,17 @@
     refused("");
     focusMain();
   };
+  let dismissHeld = false; // the dismissing press is still down
   window.addEventListener("keydown", (e) => {
-    if (refusal.hidden || !e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || e.key.toLowerCase() !== "x") return;
+    // The letter x, or, on a layout with no Latin letter there, its place.
+    const x = e.key.toLowerCase() === "x" || (e.code === "KeyX" && !/^[a-z]$/i.test(e.key));
+    if (e.code === "KeyX") dismissHeld = dismissHeld && e.repeat;
+    const repeat = dismissHeld && e.code === "KeyX";
+    if (!repeat && (refusal.hidden || !x || !e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey)) return;
     e.preventDefault();
     e.stopPropagation();
+    if (repeat) return;
+    dismissHeld = true;
     dismiss();
   }, true);
   window.__wctrPageRefusal = refused;

@@ -248,7 +248,7 @@ func TestComposeDropKeyboard(t *testing.T) {
 	drop(t, page, "compose.yaml")
 	waitLine(t, page, "Ctrl+Shift+X")
 	// The live region is there all along, and only its text changes.
-	waitJS(t, page, "not announced", `() => document.getElementById("announce").textContent.includes("needs the dashboard")`, nil)
+	waitJS(t, page, "not announced", `() => { const a = document.getElementById("announce"); return a.getAttribute("role") === "status" && a.textContent.includes("needs the dashboard"); }`, nil)
 	for _, key := range []string{"Control+Shift+X", "e", "c", "h", "o", "Space", "o", "k", "Enter"} {
 		if err := page.Keyboard().Press(key); err != nil {
 			t.Fatal(err)
@@ -280,4 +280,183 @@ func TestComposeDropBidi(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitLine(t, page, want+" is over")
+}
+
+// fakeImportJS stands for the dashboard's side on the terminal-only page.
+const fakeImportJS = `() => { window.__wctrComposeImport = async () => ""; }`
+
+func eval(t *testing.T, page playwright.Page, expr string) any {
+	t.Helper()
+	v, err := page.Evaluate(expr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// TestComposeDropUnreadable drops what cannot be read (a folder, a file the
+// browser may not open), then makes the Go side throw: both are refused aloud.
+func TestComposeDropUnreadable(t *testing.T) {
+	page, _ := terminalPage(t)
+	eval(t, page, fakeImportJS)
+	eval(t, page, `() => { window.__text = File.prototype.text; File.prototype.text = () => Promise.reject(new DOMException("gone", "NotFoundError")); }`)
+	drop(t, page, "folder")
+	waitLine(t, page, "\u2068folder\u2069 could not be read")
+	eval(t, page, `() => { File.prototype.text = window.__text; window.__wctrComposeImport = () => { throw new Error("boom"); }; }`)
+	drop(t, page, "compose.yaml")
+	waitLine(t, page, "import: failed: boom")
+}
+
+// TestComposeDropSlow finishes an import after a later drop was refused: the
+// refusal stays.
+func TestComposeDropSlow(t *testing.T) {
+	page, _ := terminalPage(t)
+	eval(t, page, `() => { window.__wctrComposeImport = () => new Promise((r) => { window.__release = r; }); }`)
+	drop(t, page, "compose.yaml")
+	waitJS(t, page, "import not started", `() => !!window.__release`, nil)
+	eval(t, page, dropManyJS)
+	waitLine(t, page, "more than 64 files")
+	eval(t, page, `() => window.__release("")`)
+	waitJS(t, page, "import not finished", `() => window.__wctrComposeLast() === "imported 1 file(s)"`, nil)
+	waitLine(t, page, "more than 64 files")
+}
+
+// TestComposeDropCancel answers no to the replace question: that is not a
+// refusal to keep on screen.
+func TestComposeDropCancel(t *testing.T) {
+	page, _ := terminalPage(t)
+	eval(t, page, fakeImportJS)
+	eval(t, page, `() => { window.__wctrComposeHas = () => true; window.confirm = () => false; }`)
+	drop(t, page, "compose.yaml")
+	waitJS(t, page, "not cancelled", `() => window.__wctrComposeLast().includes("cancelled")`, nil)
+	if v := eval(t, page, `() => `+lineJS); v != "" {
+		t.Fatalf("a cancel left %q", v)
+	}
+}
+
+// TestComposeDropRepeat holds the dismissing key: its repeats do not reach the
+// page's terminal, and the next press does.
+func TestComposeDropRepeat(t *testing.T) {
+	page, _ := terminalPage(t)
+	drop(t, page, "compose.yaml")
+	waitLine(t, page, "needs the dashboard")
+	eval(t, page, `() => { window.__seen = []; document.addEventListener("keydown", (e) => { if (e.code === "KeyX") window.__seen.push(e.repeat); }, true); }`)
+	k := page.Keyboard()
+	for _, key := range []string{"Control", "Shift", "X", "X"} {
+		if err := k.Down(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitNoLine(t, page, "Ctrl+Shift+X did not dismiss")
+	if v := eval(t, page, `() => window.__seen.join()`); v != "" {
+		t.Fatalf("the held key reached the page: repeat=%v", v)
+	}
+	if err := k.Up("X"); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.Press("X"); err != nil {
+		t.Fatal(err)
+	}
+	if v := eval(t, page, `() => window.__seen.join()`); v != "false" {
+		t.Fatalf("the next press: %v", v)
+	}
+}
+
+// keyJS sends Ctrl+Shift with the key in the X position, as a layout names it.
+const keyJS = `(key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown",
+	{key, code: "KeyX", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true}))`
+
+// TestComposeDropLayout dismisses on a non-Latin layout by the key's position,
+// and leaves a Latin layout its own letter there.
+func TestComposeDropLayout(t *testing.T) {
+	page, _ := terminalPage(t)
+	drop(t, page, "compose.yaml")
+	waitLine(t, page, "needs the dashboard")
+	if _, err := page.Evaluate(keyJS, "Q"); err != nil {
+		t.Fatal(err)
+	}
+	waitLine(t, page, "needs the dashboard")
+	if _, err := page.Evaluate(keyJS, "Ч"); err != nil {
+		t.Fatal(err)
+	}
+	if v := eval(t, page, `() => `+lineJS); v != "" {
+		t.Fatalf("not dismissed: %q", v)
+	}
+}
+
+// loadingPage is the dashboard page with dashboard.wasm held on its way.
+func loadingPage(t *testing.T) (playwright.Page, chan playwright.Route) {
+	t.Helper()
+	page := dropPage(t)
+	held := make(chan playwright.Route, 1)
+	if err := page.Route("**/dashboard.wasm*", func(r playwright.Route) { held <- r }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := page.Goto(serve(t, true)); err != nil {
+		t.Fatal(err)
+	}
+	return page, held
+}
+
+// dashboardJS says what app.js says of the dashboard.
+const dashboardJS = `(s) => { window.__wctrDashboard = s; window.dispatchEvent(new Event("wctr-dashboard")); }`
+
+// TestComposeDropRecovered has a dashboard that fails and later runs (another
+// engine): no refusal about its state stays.
+func TestComposeDropRecovered(t *testing.T) {
+	page, _ := loadingPage(t)
+	say := func(s string) {
+		t.Helper()
+		if _, err := page.Evaluate(dashboardJS, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drop(t, page, "compose.yaml")
+	waitLine(t, page, "not ready")
+	say("failed")
+	waitLine(t, page, "failed to load")
+	say("ready")
+	waitNoLine(t, page, "the failure stayed over the ready dashboard")
+	say("failed")
+	drop(t, page, "later.yaml")
+	waitLine(t, page, "failed to load")
+	say("ready")
+	waitNoLine(t, page, "a drop refused as failed stayed over the ready dashboard")
+}
+
+// TestComposeDropDismissed dismisses the line while the dashboard loads: its
+// failure does not bring it back.
+func TestComposeDropDismissed(t *testing.T) {
+	page, held := loadingPage(t)
+	drop(t, page, "compose.yaml")
+	waitLine(t, page, "not ready")
+	if err := page.Locator("#refusal button").Click(); err != nil {
+		t.Fatal(err)
+	}
+	waitNoLine(t, page, "not dismissed")
+	if err := (<-held).Abort(); err != nil {
+		t.Fatal(err)
+	}
+	waitJS(t, page, "no failure", `() => window.__wctrDashboard === "failed"`, nil)
+	if v := eval(t, page, `() => `+lineJS); v != "" {
+		t.Fatalf("the dismissed line came back: %q", v)
+	}
+}
+
+// TestComposeDropEarlyFailure fails dashboard.wasm while the engine is still on
+// its way: the failure is known at once.
+func TestComposeDropEarlyFailure(t *testing.T) {
+	page := dropPage(t)
+	if err := page.Context().Route("**/engine.wasm*", func(playwright.Route) {}); err != nil {
+		t.Fatal(err)
+	}
+	if err := page.Route("**/dashboard.wasm*", func(r playwright.Route) { r.Abort() }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := page.Goto(serve(t, true)); err != nil {
+		t.Fatal(err)
+	}
+	waitJS(t, page, "failure not known", `() => window.__wctrDashboard === "failed"`, nil)
+	drop(t, page, "compose.yaml")
+	waitLine(t, page, "failed to load")
 }

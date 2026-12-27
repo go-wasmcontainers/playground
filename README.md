@@ -283,9 +283,11 @@ browser without WebGPU, gets no adapter: these images print
   files as they were. With it empty, compose answers `no Compose file found`.
   Files are imported with the dashboard's *Import compose* button (Topology
   view) or by dropping them on the page. Both need the dashboard: the
-  terminal-only UI, and a dashboard still loading, refuse them and say why in
-  the page's header. A second import asks first, then replaces all the files
-  of the first.
+  terminal-only UI, and a dashboard still loading, refuse them. Every refused
+  or failed import, on the running dashboard too (a bound, a name, a file that
+  cannot be read), says why in the page's header until it is dismissed, by its
+  button or Ctrl+Shift+X, or an import succeeds. A second import asks first,
+  then replaces all the files of the first.
 
 Last, **every pkgx `wasip1/wasm` bottle**, taken from `ghcr.io/go-pkgx/packages`
 at build time. The list is not typed anywhere: `go run ./cmd/site build --pkgx`
@@ -389,7 +391,7 @@ the `net` image is one (`serve`, `get`, `bench`, `udp-echo`, `udp`,
 machine, and they stay inside the page unless you join a class (below); `-p`
 publishes a container's HTTP server to your browser only. A relay can give
 outbound access to a class, but only to one that requires a login, and the
-page sends none, so it cannot join such a class.
+page cannot log in, so it cannot join such a class.
 
 Measured (`net bench`: 200 sequential GETs, then one 8 MiB GET, between two
 containers on the bridge), Apple M4 Max, load 16–19 so indicative:
