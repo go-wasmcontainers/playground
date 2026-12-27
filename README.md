@@ -489,7 +489,10 @@ view tab (this origin, not isolated, not frameable)
   disappears. It also runs the published shell in headless Chromium and
   Firefox against stand-in parents: the declared one is served after `hello`,
   others get nothing. An answer it cannot read is "not verified", never a
-  pass.
+  pass. Whether organisation members may create Pages sites
+  (`members_can_create_pages`, `members_can_create_public_pages`) is not
+  visible to the workflow token: it is reported as not checked and does not
+  fail the job.
 - The shell is not a boundary against the container's own pages (they
   share its origin); what they reach through it is HTTP to this session's
   published ports, nothing of the playground.
