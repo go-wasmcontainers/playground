@@ -85,7 +85,8 @@ then exited with status 137, and a `--rm` one is gone, as after a daemon
 restart (`wctr diff NAME` shows what a container wrote; `wctr start NAME`
 runs it again). The page itself is kept by its service worker, so a reload
 works offline; a new version installs in the background and is used only
-when you click "Reload to update". One tab runs the engine: a second tab
+when you click "Reload to update", an offer that stays beside any other
+notice until you take it. One tab runs the engine: a second tab
 of the same browser offers to take over. `wctr system df` shows what is
 stored and the browser's quota; `wctr system prune -f` (`-a` for unused
 images too) frees it. After the first `pull` or `run` the page asks the

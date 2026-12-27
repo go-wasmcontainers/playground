@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -276,28 +275,74 @@ func persistence(t *testing.T, pw *playwright.Playwright, browserName, mode stri
 		// and waits until the page is asked to switch.
 		old := b.eval(`() => window.__playground.state.build`).(string)
 		next := "e2enext00000"
-		for _, f := range []string{"sw.js", "index.html"} {
-			p := filepath.Join(dir, f)
-			raw, err := os.ReadFile(p)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Contains(raw, []byte(old)) {
-				t.Fatalf("%s does not name build %s", f, old)
-			}
-			os.WriteFile(p, bytes.ReplaceAll(raw, []byte(old), []byte(next)), 0o644)
-		}
+		stampBuild(t, dir, old, next)
 		b.eval(`() => window.__playground.checkUpdate && window.__playground.checkUpdate()`)
 		b.until("no update offered", `() => window.__playground.state.update === true`, 30*time.Second)
 		if got := b.eval(`() => window.__playground.state.build`); got != old {
 			t.Fatalf("%s: switched to %v before being asked", b.who, got)
 		}
-		if err := page.Locator("#notice button").Click(); err != nil {
+		// Other notices come and go; the offer stays until it is taken
+		// (playground#47). A reload finds the new build already waiting, so
+		// the offer is made before the engine starts.
+		reload := page.Locator(`button:text-is("Reload to update")`)
+		offered := func(when string) {
+			t.Helper()
+			b.ready()
+			b.until("no update offered "+when, `() => window.__playground.state.update === true`, 30*time.Second)
+			if ok, err := reload.IsVisible(); err != nil || !ok {
+				t.Fatalf("%s: %s: \"Reload to update\" is not visible (%v)", b.who, when, err)
+			}
+		}
+		if _, err := page.Reload(); err != nil {
 			t.Fatal(err)
 		}
-		b.until("not on the new build", fmt.Sprintf(`() => !!(window.__playground && window.__playground.state.build === %q)`, next), 30*time.Second)
+		offered("on the terminal page, engine started")
+		// The dashboard says it restored the containers; OK closes that one.
+		if _, err := page.Goto(strings.TrimSuffix(url, "?ui=terminal")); err != nil {
+			t.Fatal(err)
+		}
+		offered("beside the dashboard's Restored notice")
+		ok := page.Locator(`button:text-is("OK")`)
+		if err := ok.Click(); err != nil {
+			t.Fatalf("%s: no Restored notice on the dashboard: %v", b.who, err)
+		}
+		offered("after that notice's OK")
+		if _, err := page.Goto(url); err != nil {
+			t.Fatal(err)
+		}
+		offered("back on the terminal page")
+		if got := b.eval(`() => window.__playground.state.build`); got != old {
+			t.Fatalf("%s: switched to %v before being asked", b.who, got)
+		}
+		// Another tab holds the same offer while this one takes the update.
+		p3, err := ctx.NewPage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b3 := tab{t, p3, b.who + " (other tab)"}
+		if _, err := p3.Goto(url); err != nil {
+			t.Fatal(err)
+		}
+		b3.until("no update offered", `() => !!(window.__playground && window.__playground.state.update)`, 30*time.Second)
+		if err := reload.Click(); err != nil {
+			t.Fatal(err)
+		}
+		onNext := fmt.Sprintf(`() => !!(window.__playground && window.__playground.state.build === %q)`, next)
+		b.until("not on the new build", onNext, 30*time.Second)
 		b.ready()
 		b.must("wctr ps -a", 0, "keep")
+		// No worker waits any more: the other tab's button reloads it.
+		b3.until("a worker is still waiting", `() => navigator.serviceWorker.getRegistration().then((r) => !r.waiting)`, 30*time.Second)
+		if got := b3.eval(`() => window.__playground.state.build`); got != old {
+			t.Fatalf("%s: switched to %v before being asked", b3.who, got)
+		}
+		if err := p3.Locator(`button:text-is("Reload to update")`).Click(); err != nil {
+			t.Fatal(err)
+		}
+		b3.until("not on the new build", onNext, 30*time.Second)
+		if err := p3.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// A second tab of the same browser: one engine owns the store.
