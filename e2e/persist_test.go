@@ -325,12 +325,35 @@ func persistence(t *testing.T, pw *playwright.Playwright, browserName, mode stri
 		if got := b.eval(`() => window.__playground.state.build`); got != old {
 			t.Fatalf("%s: switched to %v before being asked", b.who, got)
 		}
+		// Another tab holds the same offer while this one takes the update.
+		p3, err := ctx.NewPage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b3 := tab{t, p3, b.who + " (other tab)"}
+		if _, err := p3.Goto(url); err != nil {
+			t.Fatal(err)
+		}
+		b3.until("no update offered", `() => !!(window.__playground && window.__playground.state.update)`, 30*time.Second)
 		if err := reload.Click(); err != nil {
 			t.Fatal(err)
 		}
-		b.until("not on the new build", fmt.Sprintf(`() => !!(window.__playground && window.__playground.state.build === %q)`, next), 30*time.Second)
+		onNext := fmt.Sprintf(`() => !!(window.__playground && window.__playground.state.build === %q)`, next)
+		b.until("not on the new build", onNext, 30*time.Second)
 		b.ready()
 		b.must("wctr ps -a", 0, "keep")
+		// No worker waits any more: the other tab's button reloads it.
+		b3.until("a worker is still waiting", `() => navigator.serviceWorker.getRegistration().then((r) => !r.waiting)`, 30*time.Second)
+		if got := b3.eval(`() => window.__playground.state.build`); got != old {
+			t.Fatalf("%s: switched to %v before being asked", b3.who, got)
+		}
+		if err := p3.Locator(`button:text-is("Reload to update")`).Click(); err != nil {
+			t.Fatal(err)
+		}
+		b3.until("not on the new build", onNext, 30*time.Second)
+		if err := p3.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// A second tab of the same browser: one engine owns the store.

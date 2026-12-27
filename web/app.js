@@ -87,6 +87,8 @@
         if (!reg.waiting || !navigator.serviceWorker.controller) return;
         state.update = true;
         line(update, "A new version of the playground is ready.", "Reload to update", () => {
+          // Another tab took the update: nothing waits, a reload gets it.
+          if (!reg.waiting) return location.reload();
           switching = true;
           reg.waiting.postMessage("activate");
         });
