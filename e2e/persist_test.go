@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -276,17 +275,7 @@ func persistence(t *testing.T, pw *playwright.Playwright, browserName, mode stri
 		// and waits until the page is asked to switch.
 		old := b.eval(`() => window.__playground.state.build`).(string)
 		next := "e2enext00000"
-		for _, f := range []string{"sw.js", "index.html"} {
-			p := filepath.Join(dir, f)
-			raw, err := os.ReadFile(p)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Contains(raw, []byte(old)) {
-				t.Fatalf("%s does not name build %s", f, old)
-			}
-			os.WriteFile(p, bytes.ReplaceAll(raw, []byte(old), []byte(next)), 0o644)
-		}
+		stampBuild(t, dir, old, next)
 		b.eval(`() => window.__playground.checkUpdate && window.__playground.checkUpdate()`)
 		b.until("no update offered", `() => window.__playground.state.update === true`, 30*time.Second)
 		if got := b.eval(`() => window.__playground.state.build`); got != old {
