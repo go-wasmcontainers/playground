@@ -502,6 +502,13 @@
             gpuHost.removeEventListener(...a);
             return w.removeEventListener(...a);
           };
+        // The host serves this engine only: it ends with it, so that it
+        // cannot speak to the page after the engine that replaces them.
+        if (k === "terminate")
+          return () => {
+            gpuHost.terminate();
+            w.terminate();
+          };
         const v = w[k];
         return typeof v === "function" ? v.bind(w) : v;
       },

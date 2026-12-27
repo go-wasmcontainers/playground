@@ -793,3 +793,66 @@ func TestComposeDropTakeover(t *testing.T) {
 		})
 	}
 }
+
+// TestComposeDropRefusedBeforeWaiting holds two reads and refuses a third
+// drop: the second, read and waiting for the first, leaves the refusal up.
+func TestComposeDropRefusedBeforeWaiting(t *testing.T) {
+	page, _ := terminalPage(t)
+	eval(t, page, slowJS)
+	eval(t, page, `() => { const text = File.prototype.text; File.prototype.text = function () {
+		if (this.name !== "two.yaml") return text.call(this);
+		return new Promise((r) => { window.__read2 = () => r("services: {}\n"); }); }; }`)
+	drop(t, page, "old.yaml")
+	waitJS(t, page, "not reading", `() => !!window.__read`, nil)
+	drop(t, page, "two.yaml")
+	waitJS(t, page, "second not reading", `() => !!window.__read2`, nil)
+	eval(t, page, dropManyJS)
+	waitLine(t, page, "more than 64 files")
+	eval(t, page, `() => { window.__read2(); return new Promise((r) => setTimeout(r, 100)); }`)
+	waitLine(t, page, "more than 64 files")
+	eval(t, page, `() => window.__read()`)
+	waitJS(t, page, "both not imported", `() => window.__imported.join(" ") === "old.yaml two.yaml"`, nil)
+	waitLine(t, page, "more than 64 files")
+}
+
+// TestComposeDropStoppedHost takes the playground away and back while its
+// engines load: the stopped GPU host then failing to load does not mark the new
+// engine failed.
+func TestComposeDropStoppedHost(t *testing.T) {
+	page := dropPage(t)
+	held := make(chan playwright.Route, 8)
+	if err := page.Route("**/engine.wasm*", func(r playwright.Route) { held <- r }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := page.Goto(serve(t, true) + "?ui=terminal"); err != nil {
+		t.Fatal(err)
+	}
+	// Route calls are served while the page is polled.
+	pair := func() [2]playwright.Route {
+		for i := 0; len(held) < 2; i++ {
+			if i == 600 {
+				t.Fatalf("engine.wasm asked for %d time(s), want 2", len(held))
+			}
+			eval(t, page, `() => new Promise((r) => setTimeout(r, 100))`)
+		}
+		return [2]playwright.Route{<-held, <-held}
+	}
+	old := pair()
+	eval(t, page, `() => { navigator.locks.request("wctr-engine", {steal: true}, async () => {}); }`)
+	if err := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Use it here"}).Click(); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range pair() {
+		if err := r.Continue(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitJS(t, page, "new engine not ready", `() => window.__playground.state.ready`, nil)
+	for _, r := range old {
+		r.Abort() // the worker that asked may be gone
+	}
+	eval(t, page, `() => new Promise((r) => setTimeout(r, 2000))`)
+	if s := eval(t, page, `() => window.__wctrDashboard || ""`); s == "failed" {
+		t.Fatal("a stopped worker marked the new engine failed")
+	}
+}
