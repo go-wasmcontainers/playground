@@ -48,9 +48,40 @@
     notice.hidden = true;
     document.body.classList.remove("noticed");
   };
+  // A compose import refused (compose-io.js); an empty message takes the line
+  // away. Ctrl+Shift+X dismisses it: a terminal sends nothing for Ctrl+Shift
+  // with a letter, so the shell loses no key.
+  const refusal = document.getElementById("refusal");
+  const announce = document.getElementById("announce");
+  // Where the keys go back to: the terminal or the dashboard, once there.
+  let focusMain = () => document.getElementById("switch").focus();
+  const refused = (msg) => {
+    if (msg) line(refusal, msg, "dismiss (Ctrl+Shift+X)", dismiss);
+    else refusal.hidden = true;
+    announce.textContent = msg;
+    document.body.classList.toggle("refused", !!msg);
+  };
+  const dismiss = () => {
+    refused("");
+    focusMain();
+  };
+  window.addEventListener("keydown", (e) => {
+    if (refusal.hidden || !e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || e.key.toLowerCase() !== "x") return;
+    e.preventDefault();
+    e.stopPropagation();
+    dismiss();
+  }, true);
+  window.__wctrPageRefusal = refused;
+  // The dashboard's fate, for compose-io.js: unset while it loads, then
+  // "ready" or "failed".
+  const dashboardIs = (s) => {
+    window.__wctrDashboard = s;
+    window.dispatchEvent(new Event("wctr-dashboard"));
+  };
 
   if (!window.crossOriginIsolated) {
     if (!("serviceWorker" in navigator)) {
+      dashboardIs("failed");
       say("this browser cannot isolate the page (no service worker): containers need SharedArrayBuffer");
       return;
     }
@@ -66,10 +97,14 @@
             navigator.serviceWorker.addEventListener("controllerchange", () => location.reload());
           }
         } else {
+          dashboardIs("failed");
           say("cross-origin isolation failed: containers need SharedArrayBuffer");
         }
       },
-      (err) => say("service worker registration failed: " + err),
+      (err) => {
+        dashboardIs("failed");
+        say("service worker registration failed: " + err);
+      },
     );
     return;
   }
@@ -144,8 +179,10 @@
     term.loadAddon(fit);
     term.open(el);
     fit.fit();
-    window.addEventListener("resize", () => fit.fit());
-    term.focus();
+    // The window, and every header line that comes, changes or goes, resize it.
+    new ResizeObserver(() => fit.fit()).observe(el);
+    focusMain = () => term.focus();
+    focusMain();
   }
 
   // Line editing, history and completion are the engine's (Go, cli/lineedit):
@@ -174,7 +211,7 @@
   // dashboard.wasm downloads and compiles while the engine worker starts;
   // it runs once the engine is ready.
   const dashModule = dash ? WebAssembly.compileStreaming(fetch("dashboard.wasm?v=" + build)) : null;
-  if (dashModule) dashModule.catch(() => {}); // reported when it is awaited
+  if (dashModule) dashModule.catch(() => dashboardIs("failed")); // said in the header when it is awaited
   let engine = null;
   let persistAsked = false;
   const askPersist = () => {
@@ -195,7 +232,8 @@
     dashModule.then((m) => WebAssembly.instantiate(m, go.importObject)).then(
       (instance) => {
         const screen = document.getElementById("screen");
-        screen.focus();
+        focusMain = () => screen.focus();
+        focusMain();
         // The first click is a user gesture: the moment to ask for storage.
         screen.addEventListener("pointerdown", askPersist, { once: true });
         document.body.classList.add("running");
@@ -204,10 +242,16 @@
           if (window.__dashboard) {
             clearInterval(t);
             state.dashboardReadyMs = performance.now() - state.t0;
+            dashboardIs("ready");
+            // A header line shows the header again: not with a start long over.
+            if (status.textContent === "starting the dashboard…") say("dashboard ready");
           }
         }, 20);
       },
-      (err) => say("the dashboard failed to load: " + err),
+      (err) => {
+        dashboardIs("failed");
+        say("the dashboard failed to load: " + err);
+      },
     );
   }
   // Join class. The relay's origin (not a secret) is remembered in
@@ -519,12 +563,16 @@
           });
           break;
         case "fatal":
+          if (!state.dashboard) dashboardIs("failed");
           say("engine failed: " + m.message);
           term.writeln("\r\nengine failed: " + m.message);
           break;
       }
     };
-    engine.onerror = (e) => say("engine worker error: " + (e.message || e));
+    engine.onerror = (e) => {
+      if (!state.dashboard) dashboardIs("failed");
+      say("engine worker error: " + (e.message || e));
+    };
   }
   function stop(why) {
     if (engine) engine.terminate();

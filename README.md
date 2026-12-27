@@ -283,8 +283,9 @@ browser without WebGPU, gets no adapter: these images print
   files as they were. With it empty, compose answers `no Compose file found`.
   Files are imported with the dashboard's *Import compose* button (Topology
   view) or by dropping them on the page. Both need the dashboard: the
-  terminal-only UI refuses them. A second import asks first, then replaces all
-  the files of the first.
+  terminal-only UI, and a dashboard still loading, refuse them and say why in
+  the page's header. A second import asks first, then replaces all the files
+  of the first.
 
 Last, **every pkgx `wasip1/wasm` bottle**, taken from `ghcr.io/go-pkgx/packages`
 at build time. The list is not typed anywhere: `go run ./cmd/site build --pkgx`

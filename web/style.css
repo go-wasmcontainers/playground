@@ -39,14 +39,20 @@ header a {
   color: var(--muted);
 }
 #notice,
+#refusal,
 #update {
   color: var(--fg);
 }
+#refusal {
+  overflow-wrap: anywhere;
+}
 #notice[hidden],
+#refusal[hidden],
 #update[hidden] {
   display: none;
 }
 #notice button,
+#refusal button,
 #update button {
   font: inherit;
   color: HighlightText;
@@ -55,6 +61,14 @@ header a {
   border-radius: 4px;
   padding: 2px 10px;
   cursor: pointer;
+}
+/* Read by screen readers, not seen: #refusal shows the same words. */
+#announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 header {
   flex-wrap: wrap;
@@ -205,6 +219,7 @@ body.dash.running header {
   display: none;
 }
 body.dash.running.noticed header,
+body.dash.running.refused header,
 body.dash.running.updatable header {
   display: flex;
 }
