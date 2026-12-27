@@ -15,10 +15,13 @@
   <strong>wctr playground</strong>
   <span id="status">starting…</span>
   <span id="notice" role="status" hidden></span>
-  <span id="refusal" role="status" hidden></span>
+  <span id="refusal" hidden></span>
   <span id="update" role="status" hidden></span>
   <nav><a id="switch" href="?ui=terminal">terminal only</a> · <a href="https://go-wasmcontainers.github.io/docs/" rel="noopener">docs</a> · <a href="https://github.com/go-wasmcontainers/playground" rel="noopener">source</a></nav>
 </header>
+<!-- Always in the page, outside the header (which the dashboard hides): only
+     its text changes, so that a screen reader announces it. -->
+<div id="announce" role="status"></div>
 <div id="portbar" hidden></div>
 <dialog id="exploredlg" aria-labelledby="exploretitle">
   <form id="exploreform" method="dialog" autocomplete="off">

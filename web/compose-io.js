@@ -19,19 +19,22 @@
 
   let last = ""; // the last outcome, for the e2e and the status line
 
-  // status records the outcome and shows it: the dashboard's Topology view
-  // renders refusals and errors (window.__wctrComposeFailed); Go reports its
-  // own outcomes there directly. Without the dashboard (terminal-only UI, or
-  // not loaded yet) the page's header shows the refusal
-  // (window.__wctrPageRefusal, app.js). ok is false for a refusal or an error.
+  // The files a "not ready" refusal is about, while the dashboard loads.
+  let waiting = null;
+
+  // status records the outcome and shows it. A refusal or an error (ok false)
+  // goes to the page's header (window.__wctrPageRefusal, app.js), seen whatever
+  // the dashboard shows, and to its Topology view (window.__wctrComposeFailed);
+  // Go reports its own outcomes there directly. An import (ok true) takes the
+  // header's line away; anything else leaves it.
   function status(msg, ok) {
     last = msg;
-    const inView = ok === false && typeof window.__wctrComposeFailed === "function";
-    if (inView) {
+    if (ok === false && typeof window.__wctrComposeFailed === "function") {
       try { window.__wctrComposeFailed(msg); } catch (_) { /* the view is not up */ }
     }
-    if (typeof window.__wctrPageRefusal === "function") {
-      window.__wctrPageRefusal(ok === false && !inView ? msg : "");
+    if (ok !== undefined) {
+      waiting = null;
+      if (typeof window.__wctrPageRefusal === "function") window.__wctrPageRefusal(ok ? "" : msg);
     }
     try { window.dispatchEvent(new CustomEvent("wctr-compose", { detail: msg })); } catch (_) { /* ignored */ }
   }
@@ -45,24 +48,46 @@
     return window.confirm("Replace the compose files already imported with " + n + " new file(s)?");
   }
 
-  // unavailable says why nothing can be imported here and now. The names are
-  // the user's files': they are shown as text only, and cut.
-  function unavailable(files) {
-    const what = files.length === 1 ? Array.from(files[0].name).slice(0, 64).join("") : files.length + " files";
-    if (/[?&]ui=terminal\b/.test(location.search)) {
-      return "import: " + what + " not imported: compose import needs the dashboard UI (the dashboard link above)";
-    }
-    return "import: " + what + " not imported: the dashboard is not ready. Drop again once it shows.";
+  // quoted is a file name in a sentence: shown as text only, cut, and isolated
+  // so that it cannot reorder the words around it.
+  function quoted(name) {
+    const plain = String(name).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
+    return "\u2068" + Array.from(plain).slice(0, 64).join("") + "\u2069";
   }
+
+  // unavailable says why nothing can be imported here and now.
+  function unavailable(files) {
+    const what = "import: " + (files.length === 1 ? quoted(files[0].name) : files.length + " files") + " not imported: ";
+    if (/[?&]ui=terminal\b/.test(location.search)) {
+      return what + "compose import needs the dashboard UI (the dashboard link in this header)";
+    }
+    if (window.__wctrDashboard === "failed") return what + "the dashboard failed to load. Reload the page, then drop again.";
+    return what + "the dashboard is not ready. Drop again once it shows.";
+  }
+
+  // The "not ready" line goes when the dashboard is ready, and is replaced when
+  // it fails; a dismissed one stays dismissed.
+  window.addEventListener("wctr-dashboard", () => {
+    const files = waiting;
+    const line = document.getElementById("refusal");
+    waiting = null;
+    if (!files || !line || line.hidden) return;
+    if (window.__wctrDashboard === "failed") refuse(unavailable(files));
+    else window.__wctrPageRefusal("");
+  });
 
   async function importFiles(list) {
     const files = Array.from(list || []);
     if (files.length === 0) return;
-    if (typeof window.__wctrComposeImport !== "function") return refuse(unavailable(files));
+    if (typeof window.__wctrComposeImport !== "function") {
+      refuse(unavailable(files));
+      if (!window.__wctrDashboard) waiting = files;
+      return;
+    }
     if (files.length > MAX_FILES) return refuse("import: more than " + MAX_FILES + " files");
     let total = 0;
     for (const f of files) {
-      if (f.size > MAX_FILE) return refuse("import: " + f.name + " is over " + MAX_FILE + " bytes");
+      if (f.size > MAX_FILE) return refuse("import: " + quoted(f.name) + " is over " + MAX_FILE + " bytes");
       total += f.size;
     }
     if (total > MAX_TOTAL) return refuse("import: over " + MAX_TOTAL + " bytes in all");

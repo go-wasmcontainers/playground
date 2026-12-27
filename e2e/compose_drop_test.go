@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/mxschmitt/playwright-go"
@@ -17,19 +18,39 @@ const dropJS = `(name) => {
 	window.dispatchEvent(new DragEvent("drop", {dataTransfer: dt, bubbles: true, cancelable: true}));
 }`
 
-// refusalShown waits until the page shows, to the eye, a text naming the
-// dropped file and saying why (want), and checks the name stayed text.
-func refusalShown(t *testing.T, page playwright.Page, want string) {
+// dropManyJS drops one file over the limit on their number.
+const dropManyJS = `() => {
+	const dt = new DataTransfer();
+	for (let i = 0; i < 65; i++) dt.items.add(new File(["x"], "f" + i + ".env"));
+	window.dispatchEvent(new DragEvent("drop", {dataTransfer: dt, bubbles: true, cancelable: true}));
+}`
+
+// lineJS is the header's refusal as the eye gets it: empty when not shown.
+const lineJS = `(() => { const e = document.getElementById("refusal"); return e && e.checkVisibility() ? e.textContent : ""; })()`
+
+func waitJS(t *testing.T, page playwright.Page, what, expr string, arg any) {
 	t.Helper()
-	if _, err := page.WaitForFunction(`([name, want]) => {
-		const s = document.body.innerText;
-		return s.includes(name) && s.includes(want);
-	}`, []string{dropName, want}, playwright.PageWaitForFunctionOptions{Timeout: playwright.Float(10000)}); err != nil {
-		text, _ := page.Evaluate(`() => document.body.innerText.slice(0, 400) + " | last: " + window.__wctrComposeLast()`)
-		t.Fatalf("no visible refusal saying %q: %v; page: %v", want, err, text)
+	if _, err := page.WaitForFunction(expr, arg, playwright.PageWaitForFunctionOptions{Timeout: playwright.Float(90000)}); err != nil {
+		v, _ := page.Evaluate(`() => JSON.stringify({line: ` + lineJS + `, last: window.__wctrComposeLast(), focus: document.activeElement.tagName + "#" + document.activeElement.id})`)
+		t.Fatalf("%s: %v; %v", what, err, v)
 	}
-	if v, _ := page.Evaluate(`() => document.querySelectorAll("img").length === 0 && !window.__pwned`); v != true {
-		t.Fatal("the file name was read as markup")
+}
+
+// waitLine waits until the header shows a refusal containing want.
+func waitLine(t *testing.T, page playwright.Page, want string) {
+	t.Helper()
+	waitJS(t, page, "no visible refusal saying "+want, `(want) => `+lineJS+`.includes(want)`, want)
+}
+
+func waitNoLine(t *testing.T, page playwright.Page, what string) {
+	t.Helper()
+	waitJS(t, page, what, `() => `+lineJS+` === ""`, nil)
+}
+
+func drop(t *testing.T, page playwright.Page, name string) {
+	t.Helper()
+	if _, err := page.Evaluate(dropJS, name); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -58,30 +79,77 @@ func dropPage(t *testing.T) playwright.Page {
 	return page
 }
 
-// TestComposeDropTerminal drops a compose file on the terminal-only page: it
-// cannot be imported there, and the page says so.
-func TestComposeDropTerminal(t *testing.T) {
+// terminalPage is the terminal-only page with its engine ready.
+func terminalPage(t *testing.T) (playwright.Page, string) {
+	t.Helper()
 	page := dropPage(t)
-	if _, err := page.Goto(serve(t, true) + "?ui=terminal"); err != nil {
+	url := serve(t, true) + "?ui=terminal"
+	if _, err := page.Goto(url); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := page.WaitForFunction(`() => !!(window.__playground && window.__playground.state.ready)`, nil, playwright.PageWaitForFunctionOptions{Timeout: playwright.Float(90000)}); err != nil {
-		t.Fatalf("engine not ready: %v", err)
+	waitJS(t, page, "engine ready", `() => !!(window.__playground && window.__playground.state.ready)`, nil)
+	return page, url
+}
+
+const dashReadyJS = `() => !!window.__dashboard && window.__playground.state.dashboardReadyMs > 0`
+
+// TestComposeDropTerminal drops a compose file on the terminal-only page: it
+// cannot be imported there, and the page says so, keeping the name as text.
+func TestComposeDropTerminal(t *testing.T) {
+	page, _ := terminalPage(t)
+	drop(t, page, dropName)
+	waitLine(t, page, "needs the dashboard")
+	waitLine(t, page, dropName)
+	if v, _ := page.Evaluate(`() => document.querySelectorAll("img").length === 0 && !window.__pwned`); v != true {
+		t.Fatal("the file name was read as markup")
 	}
-	if _, err := page.Evaluate(dropJS, dropName); err != nil {
-		t.Fatal(err)
-	}
-	refusalShown(t, page, "needs the dashboard")
 	if err := page.Locator("#refusal button").Click(); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := page.Locator("#refusal").IsVisible(); err != nil || v {
-		t.Fatalf("the refusal stayed after dismiss: %v %v", v, err)
+	waitNoLine(t, page, "the refusal stayed after dismiss")
+	waitJS(t, page, "focus is not back on the terminal", `() => document.activeElement.classList.contains("xterm-helper-textarea")`, nil)
+}
+
+// TestComposeDropDashboard refuses a drop while the dashboard shows another
+// view than Topology: the header says so, an export leaves the line, a real
+// import removes it.
+func TestComposeDropDashboard(t *testing.T) {
+	page := dropPage(t)
+	if _, err := page.Goto(serve(t, true)); err != nil {
+		t.Fatal(err)
 	}
+	waitJS(t, page, "dashboard ready", dashReadyJS, nil)
+	waitJS(t, page, "not on Containers", `() => JSON.parse(window.__dashboard.state()).View === "Containers"`, nil)
+	if _, err := page.Evaluate(dropManyJS); err != nil {
+		t.Fatal(err)
+	}
+	waitLine(t, page, "more than 64 files")
+	// The header is back with the line: it no longer says the start goes on.
+	waitJS(t, page, "stale status", `() => !document.getElementById("status").textContent.includes("starting")`, nil)
+	if _, err := page.Evaluate(`async () => {
+		window.__wctrComposeExport = async () => "services: {}\n";
+		await window.__wctrCompose.export("demo");
+	}`); err != nil {
+		t.Fatal(err)
+	}
+	waitJS(t, page, "export", `() => window.__wctrComposeLast() === "exported demo.compose.yaml"`, nil)
+	waitLine(t, page, "more than 64 files")
+	// The keyboard dismisses it, and the dashboard has the keys again.
+	if err := page.Keyboard().Press("Control+Shift+X"); err != nil {
+		t.Fatal(err)
+	}
+	waitNoLine(t, page, "Ctrl+Shift+X did not dismiss")
+	waitJS(t, page, "focus is not on the dashboard", `() => document.activeElement.id === "screen"`, nil)
+	if _, err := page.Evaluate(dropManyJS); err != nil {
+		t.Fatal(err)
+	}
+	waitLine(t, page, "more than 64 files")
+	drop(t, page, "compose.yaml")
+	waitNoLine(t, page, "the refusal stayed after an import")
 }
 
 // TestComposeDropLoading drops a compose file while dashboard.wasm is still on
-// its way: the page says so, and the line goes once an import succeeds.
+// its way: the page says so, and the line goes when the dashboard is ready.
 func TestComposeDropLoading(t *testing.T) {
 	page := dropPage(t)
 	held := make(chan playwright.Route, 1)
@@ -91,23 +159,125 @@ func TestComposeDropLoading(t *testing.T) {
 	if _, err := page.Goto(serve(t, true)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := page.Evaluate(dropJS, dropName); err != nil {
-		t.Fatal(err)
-	}
-	refusalShown(t, page, "not ready")
+	drop(t, page, "compose.yaml")
+	waitLine(t, page, "not ready")
 	// Events, the held route among them, are delivered during a call, so the
-	// drops above have delivered it.
+	// calls above have delivered it.
 	if err := (<-held).Continue(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := page.WaitForFunction(`() => typeof window.__wctrComposeImport === "function" && window.__playground.state.ready`, nil, playwright.PageWaitForFunctionOptions{Timeout: playwright.Float(90000)}); err != nil {
-		t.Fatalf("dashboard not ready: %v", err)
-	}
-	if _, err := page.Evaluate(dropJS, "compose.yaml"); err != nil {
+	waitJS(t, page, "dashboard ready", dashReadyJS, nil)
+	waitNoLine(t, page, "the refusal stayed over the ready dashboard")
+}
+
+// TestComposeDropFailed drops a compose file on a page whose dashboard does not
+// load, before and after that is known: it never asks to drop again.
+func TestComposeDropFailed(t *testing.T) {
+	page := dropPage(t)
+	held := make(chan playwright.Route, 1)
+	if err := page.Route("**/dashboard.wasm*", func(r playwright.Route) { held <- r }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := page.WaitForFunction(`() => window.__wctrComposeLast().startsWith("imported") && !document.body.innerText.includes("not ready")`, nil, playwright.PageWaitForFunctionOptions{Timeout: playwright.Float(30000)}); err != nil {
-		v, _ := page.Evaluate(`() => window.__wctrComposeLast()`)
-		t.Fatalf("%v; last %v", err, v)
+	if _, err := page.Goto(serve(t, true)); err != nil {
+		t.Fatal(err)
 	}
+	drop(t, page, "compose.yaml")
+	waitLine(t, page, "not ready")
+	if err := (<-held).Abort(); err != nil {
+		t.Fatal(err)
+	}
+	for _, when := range []string{"replaced", "dropped after"} {
+		if when == "dropped after" {
+			drop(t, page, "later.yaml")
+			waitLine(t, page, "later.yaml")
+		}
+		waitLine(t, page, "failed to load")
+		v, err := page.Evaluate(`() => ` + lineJS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s, _ := v.(string); strings.Contains(s, "Drop again") {
+			t.Fatalf("%s: %q", when, s)
+		}
+	}
+}
+
+// fitsJS: the terminal ends inside the window.
+const fitsJS = `() => document.querySelector(".xterm-screen").getBoundingClientRect().bottom <= window.innerHeight`
+
+// TestComposeDropRefit refits the terminal when a header line comes and goes:
+// the refusal, and the notice another tab's session gets.
+func TestComposeDropRefit(t *testing.T) {
+	page, url := terminalPage(t)
+	rowsJS := `() => document.querySelectorAll(".xterm-rows > div").length`
+	for _, width := range []int{1280, 390} {
+		if err := page.SetViewportSize(width, 800); err != nil {
+			t.Fatal(err)
+		}
+		waitJS(t, page, "terminal does not fit", fitsJS, nil)
+		drop(t, page, "compose.yaml")
+		waitLine(t, page, "needs the dashboard")
+		waitJS(t, page, "terminal pushed out by the refusal", fitsJS, nil)
+		shown, err := page.Evaluate(rowsJS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := page.Locator("#refusal button").Click(); err != nil {
+			t.Fatal(err)
+		}
+		waitJS(t, page, "terminal did not take the room back", `(n) => document.querySelectorAll(".xterm-rows > div").length > n`, shown)
+	}
+	other, err := page.Context().NewPage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.SetViewportSize(390, 800); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Goto(url); err != nil {
+		t.Fatal(err)
+	}
+	waitJS(t, other, "no notice", `() => document.getElementById("notice").checkVisibility()`, nil)
+	waitJS(t, other, "terminal pushed out by the notice", fitsJS, nil)
+}
+
+// TestComposeDropKeyboard dismisses the refusal from the terminal by the key
+// its button names; the terminal keeps the focus and the shell its keys.
+func TestComposeDropKeyboard(t *testing.T) {
+	page, _ := terminalPage(t)
+	drop(t, page, "compose.yaml")
+	waitLine(t, page, "Ctrl+Shift+X")
+	// The live region is there all along, and only its text changes.
+	waitJS(t, page, "not announced", `() => document.getElementById("announce").textContent.includes("needs the dashboard")`, nil)
+	for _, key := range []string{"Control+Shift+X", "e", "c", "h", "o", "Space", "o", "k", "Enter"} {
+		if err := page.Keyboard().Press(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitNoLine(t, page, "Ctrl+Shift+X did not dismiss")
+	waitJS(t, page, "the announcement stayed", `() => document.getElementById("announce").checkVisibility() && document.getElementById("announce").textContent === ""`, nil)
+	if _, err := page.WaitForFunction(`() => window.__playground.text().includes("echo ok")`, nil, playwright.PageWaitForFunctionOptions{Timeout: playwright.Float(30000)}); err != nil {
+		v, _ := page.Evaluate(`() => window.__playground.text()`)
+		t.Fatalf("the shell lost keys: %v; terminal: %q", err, v)
+	}
+}
+
+// TestComposeDropBidi drops a file whose name reorders text: the name is
+// isolated, in both refusals that quote it.
+func TestComposeDropBidi(t *testing.T) {
+	page, _ := terminalPage(t)
+	const name = "a\u202e\u2069exe.yaml"
+	const want = "\u2068aexe.yaml\u2069"
+	drop(t, page, name)
+	waitLine(t, page, want)
+	// The over-size refusal, which only a dashboard can reach.
+	if _, err := page.Evaluate(`(name) => {
+		window.__wctrComposeImport = async () => "";
+		const dt = new DataTransfer();
+		dt.items.add(new File([new Uint8Array((4 << 20) + 1)], name));
+		window.dispatchEvent(new DragEvent("drop", {dataTransfer: dt, bubbles: true, cancelable: true}));
+	}`, name); err != nil {
+		t.Fatal(err)
+	}
+	waitLine(t, page, want+" is over")
 }
