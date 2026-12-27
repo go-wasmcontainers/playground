@@ -91,13 +91,22 @@
       window.__wctrPageRefusal("");
       return;
     }
-    refuse(unavailable(files));
+    // The same words again are left alone: a rebuilt line would lose the focus
+    // on it and be announced twice.
+    const msg = unavailable(files);
+    if (document.getElementById("announce").textContent !== msg) refuse(msg);
     waiting = files; // it may yet run, with another engine
   });
+
+  // Drops and picks, numbered: the latest one handed to Go wins over an older
+  // one still being read. One that is refused or cancelled replaces nothing.
+  let drops = 0;
+  let handed = 0;
 
   async function importFiles(list) {
     const files = Array.from(list || []);
     if (files.length === 0) return;
+    const drop = ++drops;
     if (typeof window.__wctrComposeImport !== "function") {
       refuse(unavailable(files));
       if (!/[?&]ui=terminal\b/.test(location.search)) waiting = files;
@@ -124,9 +133,11 @@
       try {
         texts.push(await f.text());
       } catch (_) {
-        return refuse("import: " + quoted(f.name) + " could not be read (a folder cannot be imported)");
+        return refuse("import: " + quoted(f.name) + " could not be read (a folder, or a file the browser may not read)");
       }
     }
+    if (drop < handed) return;
+    handed = drop;
     let err;
     try {
       err = await window.__wctrComposeImport(names, texts);

@@ -301,7 +301,8 @@ func TestComposeDropUnreadable(t *testing.T) {
 	eval(t, page, fakeImportJS)
 	eval(t, page, `() => { window.__text = File.prototype.text; File.prototype.text = () => Promise.reject(new DOMException("gone", "NotFoundError")); }`)
 	drop(t, page, "folder")
-	waitLine(t, page, "\u2068folder\u2069 could not be read")
+	// An unreadable file is no folder: the words hold for both.
+	waitLine(t, page, "\u2068folder\u2069 could not be read (a folder, or a file the browser may not read)")
 	eval(t, page, `() => { File.prototype.text = window.__text; window.__wctrComposeImport = () => { throw new Error("boom"); }; }`)
 	drop(t, page, "compose.yaml")
 	waitLine(t, page, "import: failed: boom")
@@ -459,4 +460,144 @@ func TestComposeDropEarlyFailure(t *testing.T) {
 	waitJS(t, page, "failure not known", `() => window.__wctrDashboard === "failed"`, nil)
 	drop(t, page, "compose.yaml")
 	waitLine(t, page, "failed to load")
+}
+
+// TestComposeDropKeyless sends a keydown without a key, as an autofill does:
+// the page's handler does not throw, with the line shown or not.
+func TestComposeDropKeyless(t *testing.T) {
+	page, _ := terminalPage(t)
+	const keyless = `() => {
+		let errors = 0;
+		const count = () => errors++;
+		window.addEventListener("error", count);
+		window.dispatchEvent(new Event("keydown"));
+		window.removeEventListener("error", count);
+		return errors === 0;
+	}`
+	if eval(t, page, keyless) != true {
+		t.Fatal("a keydown without a key threw")
+	}
+	drop(t, page, "compose.yaml")
+	waitLine(t, page, "needs the dashboard")
+	if eval(t, page, keyless) != true {
+		t.Fatal("a keydown without a key threw under a refusal")
+	}
+	waitLine(t, page, "needs the dashboard")
+}
+
+// TestComposeDropRepeatElsewhere holds the dismissing key on a layout with x in
+// another place (Dvorak): its repeats are swallowed there too.
+func TestComposeDropRepeatElsewhere(t *testing.T) {
+	page, _ := terminalPage(t)
+	drop(t, page, "compose.yaml")
+	waitLine(t, page, "needs the dashboard")
+	// true: the page let the key through.
+	const key = `(repeat) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown",
+		{key: "X", code: "KeyB", ctrlKey: true, shiftKey: true, repeat, bubbles: true, cancelable: true}))`
+	for i, repeat := range []bool{false, true, true, false} {
+		v, err := page.Evaluate(key, repeat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if through := i == 3; v != through {
+			t.Fatalf("press %d (repeat=%v): through=%v, want %v", i, repeat, v, through)
+		}
+	}
+}
+
+// TestComposeDropFailedAgain says "failed" twice: the line stays as it is, with
+// the focus on its button, and is not announced again.
+func TestComposeDropFailedAgain(t *testing.T) {
+	page, _ := loadingPage(t)
+	drop(t, page, "compose.yaml")
+	waitLine(t, page, "not ready")
+	eval(t, page, `() => (`+dashboardJS+`)("failed")`)
+	waitLine(t, page, "failed to load")
+	eval(t, page, `() => {
+		window.__button = document.querySelector("#refusal button");
+		window.__button.focus();
+		window.__said = new MutationObserver(() => {});
+		window.__said.observe(document.getElementById("announce"), {childList: true, characterData: true, subtree: true});
+	}`)
+	eval(t, page, `() => (`+dashboardJS+`)("failed")`)
+	if eval(t, page, `() => document.activeElement === window.__button`) != true {
+		t.Fatal("the line was rebuilt: its button lost the focus")
+	}
+	if n := eval(t, page, `() => window.__said.takeRecords().length`); n != 0 {
+		t.Fatalf("announced again: %v", n)
+	}
+	eval(t, page, `() => (`+dashboardJS+`)("ready")`)
+	waitNoLine(t, page, "the failure stayed over the ready dashboard")
+}
+
+// TestComposeDropEngineFatal fails the engine after the dashboard's start began
+// and before it is ready: the line says the dashboard failed.
+func TestComposeDropEngineFatal(t *testing.T) {
+	for _, c := range []struct{ name, event string }{
+		{"message", `new MessageEvent("message", {data: {t: "fatal", message: "boom"}})`},
+		{"error", `new ErrorEvent("error", {message: "boom"})`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			page := dropPage(t)
+			// The workers, to speak for the engine's.
+			if err := page.AddInitScript(playwright.Script{Content: playwright.String(`window.__workers = [];
+				window.Worker = class extends Worker { constructor(...a) { super(...a); window.__workers.push(this); } };`)}); err != nil {
+				t.Fatal(err)
+			}
+			if err := page.Route("**/dashboard.wasm*", func(playwright.Route) {}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := page.Goto(serve(t, true)); err != nil {
+				t.Fatal(err)
+			}
+			waitJS(t, page, "dashboard not starting", `() => !!(window.__playground && window.__playground.state.dashboard)`, nil)
+			drop(t, page, "compose.yaml")
+			waitLine(t, page, "not ready")
+			eval(t, page, `() => { window.__workers[0].dispatchEvent(`+c.event+`); }`)
+			if s, _ := eval(t, page, `() => `+lineJS).(string); !strings.Contains(s, "the dashboard failed") {
+				t.Fatalf("after an engine %s: %q", c.name, s)
+			}
+		})
+	}
+}
+
+// slowJS holds the reading of old.yaml until __read() and records what each
+// import was given.
+const slowJS = `() => {
+	const text = File.prototype.text;
+	File.prototype.text = function () {
+		if (this.name !== "old.yaml") return text.call(this);
+		return new Promise((r) => { window.__read = () => r("services: {}\n"); });
+	};
+	window.__imported = [];
+	window.__wctrComposeImport = async (names) => { window.__imported.push(names.join()); return ""; };
+}`
+
+// TestComposeDropLatest drops a second file while the first is still read: the
+// latest drop wins.
+func TestComposeDropLatest(t *testing.T) {
+	page, _ := terminalPage(t)
+	eval(t, page, slowJS)
+	drop(t, page, "old.yaml")
+	waitJS(t, page, "not reading", `() => !!window.__read`, nil)
+	drop(t, page, "new.yaml")
+	waitJS(t, page, "new not imported", `() => window.__imported.length > 0`, nil)
+	eval(t, page, `() => new Promise((r) => { window.__read(); setTimeout(r, 100); })`)
+	if v := eval(t, page, `() => window.__imported.join(" ")`); v != "new.yaml" {
+		t.Fatalf("imported %q, want new.yaml alone", v)
+	}
+}
+
+// TestComposeDropLatestRefused drops a refused set while the first is still
+// read: it replaces nothing, and the first is imported.
+func TestComposeDropLatestRefused(t *testing.T) {
+	page, _ := terminalPage(t)
+	eval(t, page, slowJS)
+	drop(t, page, "old.yaml")
+	waitJS(t, page, "not reading", `() => !!window.__read`, nil)
+	eval(t, page, dropManyJS)
+	waitLine(t, page, "more than 64 files")
+	eval(t, page, `() => window.__read()`)
+	waitJS(t, page, "old not imported", `() => window.__imported.join() === "old.yaml"`, nil)
+	waitLine(t, page, "more than 64 files")
 }

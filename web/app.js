@@ -66,17 +66,18 @@
     refused("");
     focusMain();
   };
-  let dismissHeld = false; // the dismissing press is still down
+  let heldCode = null; // the code of the dismissing press, while it is still down
   window.addEventListener("keydown", (e) => {
+    if (typeof e.key !== "string") return; // no key: an autofill's event
     // The letter x, or, on a layout with no Latin letter there, its place.
     const x = e.key.toLowerCase() === "x" || (e.code === "KeyX" && !/^[a-z]$/i.test(e.key));
-    if (e.code === "KeyX") dismissHeld = dismissHeld && e.repeat;
-    const repeat = dismissHeld && e.code === "KeyX";
+    if (e.code === heldCode && !e.repeat) heldCode = null; // pressed again
+    const repeat = e.code === heldCode;
     if (!repeat && (refusal.hidden || !x || !e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey)) return;
     e.preventDefault();
     e.stopPropagation();
     if (repeat) return;
-    dismissHeld = true;
+    heldCode = e.code;
     dismiss();
   }, true);
   window.__wctrPageRefusal = refused;
@@ -85,6 +86,10 @@
   const dashboardIs = (s) => {
     window.__wctrDashboard = s;
     window.dispatchEvent(new Event("wctr-dashboard"));
+  };
+  // An engine that fails before the dashboard is ready, its start begun or not.
+  const engineFailed = () => {
+    if (window.__wctrDashboard !== "ready") dashboardIs("failed");
   };
 
   if (!window.crossOriginIsolated) {
@@ -571,14 +576,14 @@
           });
           break;
         case "fatal":
-          if (!state.dashboard) dashboardIs("failed");
+          engineFailed();
           say("engine failed: " + m.message);
           term.writeln("\r\nengine failed: " + m.message);
           break;
       }
     };
     engine.onerror = (e) => {
-      if (!state.dashboard) dashboardIs("failed");
+      engineFailed();
       say("engine worker error: " + (e.message || e));
     };
   }
