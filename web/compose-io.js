@@ -23,7 +23,10 @@
   // dashboard is ready.
   let waiting = null;
 
-  let refusals = 0; // how many were shown in the header
+  // Drops and refusals are numbered in the order they happen: an import that
+  // succeeds takes away an earlier one's line, not a later one's.
+  let seq = 0;
+  let refused = 0; // whose refusal was shown last
 
   // note records the outcome for the page.
   function note(msg) {
@@ -42,9 +45,9 @@
   // the dashboard shows, and to its Topology view; Go reports its own outcomes
   // there directly. An import (ok true) takes the header's line away; anything
   // else leaves it.
-  function status(msg, ok) {
+  function status(msg, ok, by) {
     if (ok === false) {
-      refusals++;
+      refused = by || ++seq;
       inView(msg);
     }
     if (ok !== undefined) {
@@ -53,7 +56,7 @@
     }
     note(msg);
   }
-  const refuse = (msg) => status(msg, false);
+  const refuse = (msg, by) => status(msg, false, by);
 
   // confirmReplace: a drop (or a pick) over files already held replaces them
   // whole, so it asks first. Nothing is read or sent before the answer.
@@ -100,7 +103,8 @@
 
   // Drops and picks reach Go in the order they were made, however long each
   // takes to read, so a newer one replaces an older one only where Go itself
-  // replaces the files. One that is refused or cancelled replaces nothing.
+  // replaces the files. One the page refuses or the user cancels never
+  // reaches Go.
   let turn = Promise.resolve();
 
   async function importFiles(list) {
@@ -125,11 +129,14 @@
       inView(msg);
       return note(msg);
     }
-    const before = refusals;
+    const mine = ++seq;
+    const refuseMine = (msg) => refuse(msg, mine);
     const names = [];
     const texts = [];
-    const failed = (e) => refuse("import: failed: " + String((e && e.message) || e).slice(0, 200));
+    const failed = (e) => refuseMine("import: failed: " + String((e && e.message) || e).slice(0, 200));
     const earlier = turn;
+    let ahead = true; // an earlier one has yet to go to Go
+    earlier.then(() => { ahead = false; });
     let done;
     turn = Promise.all([earlier, new Promise((r) => (done = r))]);
     let answer;
@@ -139,8 +146,14 @@
         try {
           texts.push(await f.text());
         } catch (_) {
-          return refuse("import: " + quoted(f.name) + " could not be read (a folder, or a file the browser may not read)");
+          return refuseMine("import: " + quoted(f.name) + " could not be read (a folder, or a file the browser may not read)");
         }
+      }
+      // No time limit: a slow read that is valid must not be dropped.
+      if (ahead) {
+        const msg = "import: " + (names.length === 1 ? quoted(names[0]) : names.length + " files") + " waiting: an earlier drop is still being read";
+        if (typeof window.__wctrPageRefusal === "function") window.__wctrPageRefusal(msg);
+        note(msg);
       }
       await earlier;
       try {
@@ -157,9 +170,9 @@
     } catch (e) {
       return failed(e);
     }
-    if (err) return refuse(err);
-    // A refusal shown since this import began is newer: it stays.
-    status("imported " + names.length + " file(s)", refusals === before ? true : undefined);
+    if (err) return refuseMine(err);
+    // A later drop's refusal, or a later export's, stays.
+    status("imported " + names.length + " file(s)", refused <= mine ? true : undefined);
   }
 
   function pick() {

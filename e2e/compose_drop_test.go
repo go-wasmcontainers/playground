@@ -4,7 +4,9 @@ package e2e
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/mxschmitt/playwright-go"
 )
@@ -691,4 +693,103 @@ func TestComposeDropRefusedByGo(t *testing.T) {
 	eval(t, page, `() => window.__read()`)
 	waitLine(t, page, "(1)")
 	waitJS(t, page, "the first is not held", `() => window.__wctrComposeHas()`, nil)
+}
+
+// TestComposeDropWaits says, while a drop waits behind an earlier read, that
+// it does, and takes the line away once it has gone through.
+func TestComposeDropWaits(t *testing.T) {
+	page, _ := terminalPage(t)
+	eval(t, page, slowJS)
+	drop(t, page, "old.yaml")
+	waitJS(t, page, "not reading", `() => !!window.__read`, nil)
+	drop(t, page, "new.yaml")
+	waitLine(t, page, "earlier drop")
+	eval(t, page, `() => window.__read()`)
+	waitJS(t, page, "both not imported", `() => window.__imported.join(" ") === "old.yaml new.yaml"`, nil)
+	waitNoLine(t, page, "the wait outlived the import")
+}
+
+// TestComposeDropEarlierRefused has Go refuse the earlier of two drops: the
+// later, successful one takes that refusal off the header.
+func TestComposeDropEarlierRefused(t *testing.T) {
+	page, _ := terminalPage(t)
+	eval(t, page, slowJS)
+	eval(t, page, `() => { const f = window.__wctrComposeImport; window.__wctrComposeImport = async (names, texts) => {
+		await f(names, texts); return names[0] === "old.yaml" ? "old refused" : ""; }; }`)
+	drop(t, page, "old.yaml")
+	waitJS(t, page, "not reading", `() => !!window.__read`, nil)
+	drop(t, page, "new.yaml")
+	eval(t, page, `() => window.__read()`)
+	waitJS(t, page, "new not imported", `() => window.__wctrComposeLast() === "imported 1 file(s)"`, nil)
+	waitNoLine(t, page, "the earlier refusal outlived the later import")
+}
+
+// TestComposeDropTakeover fails an engine before it is ready, takes its lock
+// and takes it back ("Use it here"): the new engine clears the old one's
+// failure, not a failure of dashboard.wasm itself.
+func TestComposeDropTakeover(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		lostWasm bool
+	}{{"engine failed", false}, {"dashboard failed to load", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			page := dropPage(t)
+			if err := page.AddInitScript(playwright.Script{Content: playwright.String(`window.__workers = [];
+				window.Worker = class extends Worker { constructor(...a) { super(...a); window.__workers.push(this); } };`)}); err != nil {
+				t.Fatal(err)
+			}
+			// The first engine never loads; the one after the takeover does,
+			// once let through.
+			held := make(chan playwright.Route, 8)
+			var again atomic.Bool
+			if err := page.Route("**/engine.wasm*", func(r playwright.Route) {
+				if again.Load() {
+					held <- r
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if c.lostWasm {
+				if err := page.Route("**/dashboard.wasm*", func(r playwright.Route) { r.Abort() }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := page.Goto(serve(t, true)); err != nil {
+				t.Fatal(err)
+			}
+			waitJS(t, page, "no engine", `() => window.__workers.length >= 2`, nil)
+			eval(t, page, `() => { window.__workers[0].dispatchEvent(new MessageEvent("message", {data: {t: "fatal", message: "boom"}})); }`)
+			waitJS(t, page, "failure not known", `() => window.__wctrDashboard === "failed"`, nil)
+			again.Store(true)
+			eval(t, page, `() => { navigator.locks.request("wctr-engine", {steal: true}, async () => {}); }`)
+			if err := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Use it here"}).Click(); err != nil {
+				t.Fatal(err)
+			}
+			waitJS(t, page, "no second engine", `() => window.__workers.length >= 4`, nil)
+			drop(t, page, "compose.yaml")
+			want := "not ready"
+			if c.lostWasm {
+				want = "failed to load"
+			}
+			waitLine(t, page, want)
+			if c.lostWasm {
+				return
+			}
+			// Route calls are served while the page is polled.
+			deadline := time.Now().Add(time.Minute)
+			for eval(t, page, `() => window.__playground.state.dashboardReadyMs > 0`) != true {
+				select {
+				case r := <-held:
+					r.Continue() // an error is a request of a gone worker
+				case <-time.After(100 * time.Millisecond):
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the dashboard did not start after the takeover")
+				}
+			}
+			waitNoLine(t, page, "a line over the ready dashboard")
+			drop(t, page, "compose.yaml")
+			waitJS(t, page, "not imported", `() => window.__wctrComposeLast() === "imported 1 file(s)"`, nil)
+		})
+	}
 }

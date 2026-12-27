@@ -87,14 +87,30 @@
     window.__wctrDashboard = s;
     window.dispatchEvent(new Event("wctr-dashboard"));
   };
-  // An engine that fails before the dashboard is ready, its start begun or not.
+  // "failed" has two causes, kept apart. An engine that fails before the
+  // dashboard is ready (its start begun or not) may be replaced by another
+  // (start); the page's own failure (service worker, dashboard.wasm) is only
+  // repaired by a reload.
+  let engineBroke = false;
+  let dashboardBroke = false;
   const engineFailed = () => {
-    if (window.__wctrDashboard !== "ready") dashboardIs("failed");
+    if (window.__wctrDashboard === "ready") return;
+    engineBroke = true;
+    dashboardIs("failed");
+  };
+  const dashboardFailed = () => {
+    dashboardBroke = true;
+    dashboardIs("failed");
+  };
+  const engineRestarted = () => {
+    if (!engineBroke) return;
+    engineBroke = false;
+    if (!dashboardBroke) dashboardIs("");
   };
 
   if (!window.crossOriginIsolated) {
     if (!("serviceWorker" in navigator)) {
-      dashboardIs("failed");
+      dashboardFailed();
       say("this browser cannot isolate the page (no service worker): containers need SharedArrayBuffer");
       return;
     }
@@ -110,12 +126,12 @@
             navigator.serviceWorker.addEventListener("controllerchange", () => location.reload());
           }
         } else {
-          dashboardIs("failed");
+          dashboardFailed();
           say("cross-origin isolation failed: containers need SharedArrayBuffer");
         }
       },
       (err) => {
-        dashboardIs("failed");
+        dashboardFailed();
         say("service worker registration failed: " + err);
       },
     );
@@ -224,7 +240,7 @@
   // dashboard.wasm downloads and compiles while the engine worker starts;
   // it runs once the engine is ready.
   const dashModule = dash ? WebAssembly.compileStreaming(fetch("dashboard.wasm?v=" + build)) : null;
-  if (dashModule) dashModule.catch(() => dashboardIs("failed")); // said in the header when it is awaited
+  if (dashModule) dashModule.catch(dashboardFailed); // said in the header when it is awaited
   let engine = null;
   let persistAsked = false;
   const askPersist = () => {
@@ -263,7 +279,7 @@
         }, 20);
       },
       (err) => {
-        dashboardIs("failed");
+        dashboardFailed();
         say("the dashboard failed to load: " + err);
       },
     );
@@ -428,6 +444,7 @@
   };
 
   function start() {
+    engineRestarted();
     state.owner = true;
     untell();
     term.focus(); // after "Use it here", focus was on the (now hidden) button
