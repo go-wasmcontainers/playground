@@ -21,11 +21,17 @@
 
   // status records the outcome and shows it: the dashboard's Topology view
   // renders refusals and errors (window.__wctrComposeFailed); Go reports its
-  // own outcomes there directly. ok is false for a refusal or an error.
+  // own outcomes there directly. Without the dashboard (terminal-only UI, or
+  // not loaded yet) the page's header shows the refusal
+  // (window.__wctrPageRefusal, app.js). ok is false for a refusal or an error.
   function status(msg, ok) {
     last = msg;
-    if (ok === false && typeof window.__wctrComposeFailed === "function") {
+    const inView = ok === false && typeof window.__wctrComposeFailed === "function";
+    if (inView) {
       try { window.__wctrComposeFailed(msg); } catch (_) { /* the view is not up */ }
+    }
+    if (typeof window.__wctrPageRefusal === "function") {
+      window.__wctrPageRefusal(ok === false && !inView ? msg : "");
     }
     try { window.dispatchEvent(new CustomEvent("wctr-compose", { detail: msg })); } catch (_) { /* ignored */ }
   }
@@ -39,9 +45,20 @@
     return window.confirm("Replace the compose files already imported with " + n + " new file(s)?");
   }
 
+  // unavailable says why nothing can be imported here and now. The names are
+  // the user's files': they are shown as text only, and cut.
+  function unavailable(files) {
+    const what = files.length === 1 ? Array.from(files[0].name).slice(0, 64).join("") : files.length + " files";
+    if (/[?&]ui=terminal\b/.test(location.search)) {
+      return "import: " + what + " not imported: compose import needs the dashboard UI (the dashboard link above)";
+    }
+    return "import: " + what + " not imported: the dashboard is not ready. Drop again once it shows.";
+  }
+
   async function importFiles(list) {
     const files = Array.from(list || []);
     if (files.length === 0) return;
+    if (typeof window.__wctrComposeImport !== "function") return refuse(unavailable(files));
     if (files.length > MAX_FILES) return refuse("import: more than " + MAX_FILES + " files");
     let total = 0;
     for (const f of files) {
@@ -49,7 +66,6 @@
       total += f.size;
     }
     if (total > MAX_TOTAL) return refuse("import: over " + MAX_TOTAL + " bytes in all");
-    if (typeof window.__wctrComposeImport !== "function") return refuse("import: the dashboard is not ready");
     if (!confirmReplace(files.length)) return refuse("import: cancelled, the files already imported are kept");
     const names = [];
     const texts = [];

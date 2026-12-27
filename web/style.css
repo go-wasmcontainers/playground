@@ -39,14 +39,20 @@ header a {
   color: var(--muted);
 }
 #notice,
+#refusal,
 #update {
   color: var(--fg);
 }
+#refusal {
+  overflow-wrap: anywhere;
+}
 #notice[hidden],
+#refusal[hidden],
 #update[hidden] {
   display: none;
 }
 #notice button,
+#refusal button,
 #update button {
   font: inherit;
   color: HighlightText;
@@ -205,6 +211,7 @@ body.dash.running header {
   display: none;
 }
 body.dash.running.noticed header,
+body.dash.running.refused header,
 body.dash.running.updatable header {
   display: flex;
 }

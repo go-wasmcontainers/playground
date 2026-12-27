@@ -48,6 +48,15 @@
     notice.hidden = true;
     document.body.classList.remove("noticed");
   };
+  // A compose import refused where no dashboard view can say it (compose-io.js);
+  // an empty message takes the line away.
+  const refusal = document.getElementById("refusal");
+  const refused = (msg) => {
+    if (msg) line(refusal, msg, "dismiss", () => refused(""));
+    else refusal.hidden = true;
+    document.body.classList.toggle("refused", !!msg);
+  };
+  window.__wctrPageRefusal = refused;
 
   if (!window.crossOriginIsolated) {
     if (!("serviceWorker" in navigator)) {
