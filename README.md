@@ -33,7 +33,9 @@ terminal alone, on xterm.js, stays at
 > the page works offline. Containers talk to each other over TCP and UDP,
 > by name ([Networking](#networking)). One `wctr` command per line; the
 > `shell` image gives a shell, and a line with `exec -i` gets what you type
-> (v0.4.0). No `-p` yet.
+> (v0.4.0). `-p` publishes a container's HTTP server to your browser, not to
+> your machine: after `-p 8080:80`, click **open :8080** to see it on a
+> second origin (tested end to end in Chromium; [Networking](#networking)).
 
 ## Look
 
@@ -105,7 +107,7 @@ Images: `hello`, `greet` (a CNCF wasm OCI artifact), `lab` (a toolbox:
 `mnist` (reads a handwritten digit with **wasi-nn**: `wctr run --rm mnist`
 prints `digit 7 (p=1.000)`, in about 80 ms in Chromium; the engine worker
 serves `wasi_ephemeral_nn` with the pure-Go CPU backend of
-[go-wasmcontainers/gpu](https://github.com/go-wasmcontainers/gpu) v0.5.1;
+[go-wasmcontainers/gpu](https://github.com/go-wasmcontainers/gpu);
 `wctr run --rm --gpu mnist gpu` runs it on the page's WebGPU, and without
 `--gpu` the GPU target fails with "unsupported operation", it never falls
 back to the CPU. The model is MNIST-12 from the ONNX Model Zoo (MIT); the picture is
@@ -185,7 +187,7 @@ picture 0 of the MNIST test set by Y. LeCun, C. Cortes and C. J. C. Burges
   as Enter in the menu), the right button is `Mouse2`, and Escape releases the
   lock (a second Escape opens the menu; click again to lock again).
   The game is [go-quake1/engine](https://github.com/go-quake1/engine)
-  v0.19.1 (`cmd/quake-wctr`) as a wasip1 guest, drawing every frame with its
+  (`cmd/quake-wctr`) as a wasip1 guest, drawing every frame with its
   *software* renderer (the frame is 640x400, 8 bits per pixel) and showing it
   on a `wasi-gfx:surface`. A guest's bind groups take buffers only, so the
   frame goes up as a storage buffer of packed indices plus a palette buffer,
@@ -199,8 +201,8 @@ picture 0 of the MNIST test set by Y. LeCun, C. Cortes and C. J. C. Burges
   volume in the Sound panel apply to Quake** like to `tone`; without `--audio`
   it prints `sound off: denied` and plays silent. The mouse comes through the surface
   extension of go-wasmcontainers/gpu v0.14.0 (relative motion, buttons and the
-  pointer lock) and the dashboard v0.11.0 pane. The game data is [go-quake1/freepak](https://github.com/go-quake1/freepak)
-  v0.2.0, pinned by size and sha256 at build time (the build refuses other
+  pointer lock) and the dashboard v0.11.0 pane. The game data is [go-quake1/freepak](https://github.com/go-quake1/freepak),
+  a release pinned by size and sha256 at build time (the build refuses other
   bytes); id Software's data is not used. The image is **GPL-3.0-or-later**
   and names its source in `/usr/share/doc/quake/copyright`; the data's own
   licences (BSD-3-Clause, with `progs.dat` GPL-2.0-or-later) are in
@@ -279,7 +281,10 @@ browser without WebGPU, gets no adapter: these images print
   files, 4 MiB each and 16 MiB in all**, with plain file names (no path, no
   `..`); an import that breaks a bound is refused whole and leaves the previous
   files as they were. With it empty, compose answers `no Compose file found`.
-  The import control (file picker and drop) is not in the page yet.
+  Files are imported with the dashboard's *Import compose* button (Topology
+  view) or by dropping them on the page. Both need the dashboard: the
+  terminal-only UI refuses them. A second import asks first, then replaces all
+  the files of the first.
 
 Last, **every pkgx `wasip1/wasm` bottle**, taken from `ghcr.io/go-pkgx/packages`
 at build time. The list is not typed anywhere: `go run ./cmd/site build --pkgx`
@@ -379,8 +384,11 @@ the WasmEdge socket calls of a guest's WASI imports and answers its DNS
 queries with the network's names, so a stock Go program using
 [stealthrocket/net](https://github.com/stealthrocket/net) runs unchanged —
 the `net` image is one (`serve`, `get`, `bench`, `udp-echo`, `udp`,
-`lookup`, `dial`). Nothing leaves the page: there is no route to the
-Internet or to the machine.
+`lookup`, `dial`). These networks have no Internet access and no route to the
+machine, and they stay inside the page unless you join a class (below); `-p`
+publishes a container's HTTP server to your browser only. A relay can give
+outbound access to a class, but only to one that requires a login, and the
+page sends none, so it cannot join such a class.
 
 Measured (`net bench`: 200 sequential GETs, then one 8 MiB GET, between two
 containers on the bridge), Apple M4 Max, load 16–19 so indicative:
@@ -633,11 +641,14 @@ xterm.js (keys, raw) ─────► console: engine's cli/lineedit + session
   `default-src 'self'`, `connect-src 'self'`, `script-src 'self'
   'wasm-unsafe-eval'` (WebAssembly, no `eval`), no inline script; xterm.js
   is served from the site (fetched from npm, checked against the registry's
-  sha512). One exception, for pinned LLM weights (`wctr run --model`): the
-  engine worker's `connect-src` also lists `https://huggingface.co` and
-  `https://us.aws.cdn.hf.co` (the CDN Hugging Face redirects to), nothing
-  broader; the page itself keeps `'self'` (tested, fuzzed). The bytes are
-  checked (size, then sha256) against the engine's registry before any use.
+  sha512). Two exceptions, both in the engine worker's `connect-src` only:
+  for pinned LLM weights (`wctr run --model`) it also lists
+  `https://huggingface.co` and `https://us.aws.cdn.hf.co` (the CDN Hugging
+  Face redirects to), and for a class it lists `https://` and `wss://` of the
+  one relay host you entered ([Networking](#networking)). Nothing broader; the
+  page itself keeps `'self'` (tested, fuzzed). The weights are checked (size,
+  then sha256) against the engine's registry before any use. The view tab of
+  `-p` is a separate page, which frames the usercontent site.
 - Container output is hostile: before it reaches xterm.js the engine keeps
   text, `\t \n \r \b`, colours (SGR) and erase-in-line, and drops every other
   escape (OSC 52 clipboard writes, OSC 8 links, title and report sequences
@@ -770,8 +781,9 @@ live Firefox run.
 
 - One `wctr` command per line, with no pipes in that line (the `shell` image
   has `sh`); a container's stdin is typed into with `-i` (see Images).
-  Networks stay inside the page (no Internet, no published ports yet: the
-  usercontent origin is deployed, `-p` is not live).
+  Networks have no Internet access, and stay inside the page unless you join
+  a class; `-p` publishes a container's HTTP server to the browser only
+  ([Networking](#networking)).
 - A running container's writes are stored every 2 s: a reload loses at
   most the last 2 s of them. Storage is best effort unless the browser
   grants `persist()`: under disk pressure it may evict the whole origin.
