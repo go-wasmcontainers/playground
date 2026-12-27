@@ -63,7 +63,7 @@ jobs:
       # verify runs the published shell in real browsers (the hello contract:
       # the declared parent is served, anything else gets nothing). The driver
       # and browsers are those of the playwright-go in go.mod, which must stay
-      # the one tools/secondorigin builds with.
+      # the one tools/secondorigin builds with (TestSecondOriginPlaywrightVersion).
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - name: Playwright driver and browsers
