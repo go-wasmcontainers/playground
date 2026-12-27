@@ -484,9 +484,12 @@ view tab (this origin, not isolated, not frameable)
   the usercontent organisation, its Pages repository, the one parent origin
   the shell may name, the shell path and its CSP; the `second-origin` CI job
   runs `secondorigin verify` ([fleettools](https://github.com/go-fleettools/fleettools),
-  v0.101.0) and fails when the published shell drifts from the declaration
+  v0.261.0) and fails when the published shell drifts from the declaration
   (CSP, an origin other than the parent, a `"*"` target) or the origin
-  disappears. An answer it cannot read is "not verified", never a pass.
+  disappears. It also runs the published shell in headless Chromium and
+  Firefox against stand-in parents: the declared one is served after `hello`,
+  others get nothing. An answer it cannot read is "not verified", never a
+  pass.
 - The shell is not a boundary against the container's own pages (they
   share its origin); what they reach through it is HTTP to this session's
   published ports, nothing of the playground.
