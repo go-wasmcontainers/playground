@@ -255,7 +255,8 @@
           if (window.__dashboard) {
             clearInterval(t);
             state.dashboardReadyMs = performance.now() - state.t0;
-            dashboardIs("ready");
+            // An engine that failed meanwhile stays failed.
+            if (window.__wctrDashboard !== "failed") dashboardIs("ready");
             // A header line shows the header again: not with a start long over.
             if (status.textContent === "starting the dashboard…") say("dashboard ready");
           }
@@ -576,7 +577,8 @@
           });
           break;
         case "fatal":
-          engineFailed();
+          // The GPU host's own failure is not the dashboard's.
+          if (e.target !== window.__wctrGpuHost) engineFailed();
           say("engine failed: " + m.message);
           term.writeln("\r\nengine failed: " + m.message);
           break;

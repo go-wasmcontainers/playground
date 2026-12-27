@@ -98,16 +98,16 @@
     waiting = files; // it may yet run, with another engine
   });
 
-  // Drops and picks, numbered: the latest one handed to Go wins over an older
-  // one still being read. One that is refused or cancelled replaces nothing.
-  let drops = 0;
-  let handed = 0;
+  // Drops and picks reach Go in the order they were made, however long each
+  // takes to read, so a newer one replaces an older one only where Go itself
+  // replaces the files. One that is refused or cancelled replaces nothing.
+  let turn = Promise.resolve();
 
   async function importFiles(list) {
     const files = Array.from(list || []);
     if (files.length === 0) return;
-    const drop = ++drops;
-    if (typeof window.__wctrComposeImport !== "function") {
+    // A failed start is not undone by a dashboard that shows up after it.
+    if (typeof window.__wctrComposeImport !== "function" || window.__wctrDashboard === "failed") {
       refuse(unavailable(files));
       if (!/[?&]ui=terminal\b/.test(location.search)) waiting = files;
       return;
@@ -128,21 +128,34 @@
     const before = refusals;
     const names = [];
     const texts = [];
-    for (const f of files) {
-      names.push(f.name);
-      try {
-        texts.push(await f.text());
-      } catch (_) {
-        return refuse("import: " + quoted(f.name) + " could not be read (a folder, or a file the browser may not read)");
+    const failed = (e) => refuse("import: failed: " + String((e && e.message) || e).slice(0, 200));
+    const earlier = turn;
+    let done;
+    turn = Promise.all([earlier, new Promise((r) => (done = r))]);
+    let answer;
+    try {
+      for (const f of files) {
+        names.push(f.name);
+        try {
+          texts.push(await f.text());
+        } catch (_) {
+          return refuse("import: " + quoted(f.name) + " could not be read (a folder, or a file the browser may not read)");
+        }
       }
+      await earlier;
+      try {
+        answer = window.__wctrComposeImport(names, texts);
+      } catch (e) {
+        return failed(e);
+      }
+    } finally {
+      done(); // the next one may go: this one is with Go, or never will be
     }
-    if (drop < handed) return;
-    handed = drop;
     let err;
     try {
-      err = await window.__wctrComposeImport(names, texts);
+      err = await answer;
     } catch (e) {
-      return refuse("import: failed: " + String((e && e.message) || e).slice(0, 200));
+      return failed(e);
     }
     if (err) return refuse(err);
     // A refusal shown since this import began is newer: it stays.

@@ -516,14 +516,15 @@ func TestComposeDropFailedAgain(t *testing.T) {
 	eval(t, page, `() => {
 		window.__button = document.querySelector("#refusal button");
 		window.__button.focus();
-		window.__said = new MutationObserver(() => {});
+		window.__n = 0;
+		window.__said = new MutationObserver((r) => { window.__n += r.length; });
 		window.__said.observe(document.getElementById("announce"), {childList: true, characterData: true, subtree: true});
 	}`)
 	eval(t, page, `() => (`+dashboardJS+`)("failed")`)
 	if eval(t, page, `() => document.activeElement === window.__button`) != true {
 		t.Fatal("the line was rebuilt: its button lost the focus")
 	}
-	if n := eval(t, page, `() => window.__said.takeRecords().length`); n != 0 {
+	if n := eval(t, page, `() => window.__n`); n != 0 {
 		t.Fatalf("announced again: %v", n)
 	}
 	eval(t, page, `() => (`+dashboardJS+`)("ready")`)
@@ -561,6 +562,57 @@ func TestComposeDropEngineFatal(t *testing.T) {
 	}
 }
 
+// TestComposeDropFatalOutlasts fails the engine while the dashboard loads: the
+// dashboard finishing its start does not take "failed" back, and a drop is
+// still refused. A fatal of the GPU host alone is not one of the dashboard.
+func TestComposeDropFatalOutlasts(t *testing.T) {
+	for _, c := range []struct {
+		name, worker, want string
+	}{
+		{"engine", "window.__workers[0]", "failed"},
+		{"gpu host", "window.__wctrGpuHost", "ready"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			page := dropPage(t)
+			if err := page.AddInitScript(playwright.Script{Content: playwright.String(`window.__workers = [];
+				window.Worker = class extends Worker { constructor(...a) { super(...a); window.__workers.push(this); } };`)}); err != nil {
+				t.Fatal(err)
+			}
+			held := make(chan playwright.Route, 1)
+			if err := page.Route("**/dashboard.wasm*", func(r playwright.Route) { held <- r }); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := page.Goto(serve(t, true)); err != nil {
+				t.Fatal(err)
+			}
+			waitJS(t, page, "dashboard not starting", `() => !!(window.__playground && window.__playground.state.dashboard)`, nil)
+			drop(t, page, "compose.yaml")
+			waitLine(t, page, "not ready")
+			eval(t, page, `() => { `+c.worker+`.dispatchEvent(new MessageEvent("message", {data: {t: "fatal", message: "boom"}})); }`)
+			select {
+			case r := <-held:
+				// Route calls are served while the page is polled.
+				if err := r.Continue(); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				t.Fatal("dashboard.wasm not asked for")
+			}
+			waitJS(t, page, "dashboard not started", `() => window.__playground.state.dashboardReadyMs > 0`, nil)
+			if s := eval(t, page, `() => window.__wctrDashboard`); s != c.want {
+				t.Fatalf("dashboard %v, want %s", s, c.want)
+			}
+			if c.want != "failed" {
+				waitNoLine(t, page, "a line over the ready dashboard")
+				return
+			}
+			drop(t, page, "compose.yaml")
+			waitJS(t, page, "not refused", `() => window.__wctrComposeLast().includes("the dashboard failed")`, nil)
+			waitLine(t, page, "the dashboard failed")
+		})
+	}
+}
+
 // slowJS holds the reading of old.yaml until __read() and records what each
 // import was given.
 const slowJS = `() => {
@@ -573,19 +625,22 @@ const slowJS = `() => {
 	window.__wctrComposeImport = async (names) => { window.__imported.push(names.join()); return ""; };
 }`
 
-// TestComposeDropLatest drops a second file while the first is still read: the
-// latest drop wins.
+// TestComposeDropLatest drops more files while the first is still read: they
+// reach Go in the order dropped, an unreadable one in between included, so the
+// latest drop is the one that stays.
 func TestComposeDropLatest(t *testing.T) {
 	page, _ := terminalPage(t)
 	eval(t, page, slowJS)
+	eval(t, page, `() => { const text = File.prototype.text; File.prototype.text = function () {
+		return this.name === "bad.yaml" ? Promise.reject(new Error("no")) : text.call(this); }; }`)
 	drop(t, page, "old.yaml")
 	waitJS(t, page, "not reading", `() => !!window.__read`, nil)
+	drop(t, page, "bad.yaml")
+	waitLine(t, page, "could not be read")
 	drop(t, page, "new.yaml")
-	waitJS(t, page, "new not imported", `() => window.__imported.length > 0`, nil)
-	eval(t, page, `() => new Promise((r) => { window.__read(); setTimeout(r, 100); })`)
-	if v := eval(t, page, `() => window.__imported.join(" ")`); v != "new.yaml" {
-		t.Fatalf("imported %q, want new.yaml alone", v)
-	}
+	eval(t, page, `() => new Promise((r) => setTimeout(r, 100))`)
+	eval(t, page, `() => window.__read()`)
+	waitJS(t, page, "both not imported in order", `() => window.__imported.join(" ") === "old.yaml new.yaml"`, nil)
 }
 
 // TestComposeDropLatestRefused drops a refused set while the first is still
@@ -600,4 +655,40 @@ func TestComposeDropLatestRefused(t *testing.T) {
 	eval(t, page, `() => window.__read()`)
 	waitJS(t, page, "old not imported", `() => window.__imported.join() === "old.yaml"`, nil)
 	waitLine(t, page, "more than 64 files")
+}
+
+// TestComposeDropLatestThrows drops, while the first is still read, a file the
+// import call throws on: the first is still imported.
+func TestComposeDropLatestThrows(t *testing.T) {
+	page, _ := terminalPage(t)
+	eval(t, page, slowJS)
+	eval(t, page, `() => { const f = window.__wctrComposeImport; window.__wctrComposeImport = (names, texts) => {
+		if (names[0] === "new.yaml") throw new Error("boom");
+		return f(names, texts); }; }`)
+	drop(t, page, "old.yaml")
+	waitJS(t, page, "not reading", `() => !!window.__read`, nil)
+	drop(t, page, "new.yaml")
+	eval(t, page, `() => window.__read()`)
+	waitLine(t, page, "boom")
+	waitJS(t, page, "old not imported", `() => window.__imported.join() === "old.yaml"`, nil)
+}
+
+// TestComposeDropRefusedByGo drops, while the first file is still read, a name
+// Go itself refuses: the first is imported and held.
+func TestComposeDropRefusedByGo(t *testing.T) {
+	page := dropPage(t)
+	if _, err := page.Goto(serve(t, true)); err != nil {
+		t.Fatal(err)
+	}
+	waitJS(t, page, "dashboard not ready", dashReadyJS, nil)
+	eval(t, page, `() => { const text = File.prototype.text; File.prototype.text = function () {
+		if (this.name !== "compose.yaml") return text.call(this);
+		return new Promise((r) => { window.__read = () => r("services:\n  a:\n    image: alpine\n"); }); }; }`)
+	drop(t, page, "compose.yaml")
+	waitJS(t, page, "not reading", `() => !!window.__read`, nil)
+	drop(t, page, "compose (1).yaml")
+	eval(t, page, `() => new Promise((r) => setTimeout(r, 100))`)
+	eval(t, page, `() => window.__read()`)
+	waitLine(t, page, "(1)")
+	waitJS(t, page, "the first is not held", `() => window.__wctrComposeHas()`, nil)
 }
