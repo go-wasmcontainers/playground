@@ -19,26 +19,44 @@
 
   let last = ""; // the last outcome, for the e2e and the status line
 
-  // The files a "not ready" refusal is about, while the dashboard loads.
+  // The files a refusal about the dashboard's state is about, until the
+  // dashboard is ready.
   let waiting = null;
+
+  // Drops and refusals are numbered in the order they happen: an import that
+  // succeeds takes away an earlier one's line, not a later one's.
+  let seq = 0;
+  let refused = 0; // whose refusal was shown last
+
+  // note records the outcome for the page.
+  function note(msg) {
+    last = msg;
+    try { window.dispatchEvent(new CustomEvent("wctr-compose", { detail: msg })); } catch (_) { /* ignored */ }
+  }
+
+  // inView shows a refusal in the dashboard's Topology view, if it is up.
+  function inView(msg) {
+    if (typeof window.__wctrComposeFailed !== "function") return;
+    try { window.__wctrComposeFailed(msg); } catch (_) { /* the view is not up */ }
+  }
 
   // status records the outcome and shows it. A refusal or an error (ok false)
   // goes to the page's header (window.__wctrPageRefusal, app.js), seen whatever
-  // the dashboard shows, and to its Topology view (window.__wctrComposeFailed);
-  // Go reports its own outcomes there directly. An import (ok true) takes the
-  // header's line away; anything else leaves it.
-  function status(msg, ok) {
-    last = msg;
-    if (ok === false && typeof window.__wctrComposeFailed === "function") {
-      try { window.__wctrComposeFailed(msg); } catch (_) { /* the view is not up */ }
+  // the dashboard shows, and to its Topology view; Go reports its own outcomes
+  // there directly. An import (ok true) takes the header's line away; anything
+  // else leaves it.
+  function status(msg, ok, by) {
+    if (ok === false) {
+      refused = by || ++seq;
+      inView(msg);
     }
     if (ok !== undefined) {
       waiting = null;
       if (typeof window.__wctrPageRefusal === "function") window.__wctrPageRefusal(ok ? "" : msg);
     }
-    try { window.dispatchEvent(new CustomEvent("wctr-compose", { detail: msg })); } catch (_) { /* ignored */ }
+    note(msg);
   }
-  const refuse = (msg) => status(msg, false);
+  const refuse = (msg, by) => status(msg, false, by);
 
   // confirmReplace: a drop (or a pick) over files already held replaces them
   // whole, so it asks first. Nothing is read or sent before the answer.
@@ -65,23 +83,37 @@
     return what + "the dashboard is not ready. Drop again once it shows.";
   }
 
-  // The "not ready" line goes when the dashboard is ready, and is replaced when
-  // it fails; a dismissed one stays dismissed.
+  // The "not ready" or "failed" line goes when the dashboard is ready, and says
+  // "failed" when it fails; a dismissed one stays dismissed.
   window.addEventListener("wctr-dashboard", () => {
     const files = waiting;
     const line = document.getElementById("refusal");
     waiting = null;
     if (!files || !line || line.hidden) return;
-    if (window.__wctrDashboard === "failed") refuse(unavailable(files));
-    else window.__wctrPageRefusal("");
+    if (window.__wctrDashboard === "ready") {
+      window.__wctrPageRefusal("");
+      return;
+    }
+    // The same words again are left alone: a rebuilt line would lose the focus
+    // on it and be announced twice.
+    const msg = unavailable(files);
+    if (document.getElementById("announce").textContent !== msg) refuse(msg);
+    waiting = files; // it may yet run, with another engine
   });
+
+  // Drops and picks reach Go in the order they were made, however long each
+  // takes to read, so a newer one replaces an older one only where Go itself
+  // replaces the files. One the page refuses or the user cancels never
+  // reaches Go.
+  let turn = Promise.resolve();
 
   async function importFiles(list) {
     const files = Array.from(list || []);
     if (files.length === 0) return;
-    if (typeof window.__wctrComposeImport !== "function") {
+    // A failed start is not undone by a dashboard that shows up after it.
+    if (typeof window.__wctrComposeImport !== "function" || window.__wctrDashboard === "failed") {
       refuse(unavailable(files));
-      if (!window.__wctrDashboard) waiting = files;
+      if (!/[?&]ui=terminal\b/.test(location.search)) waiting = files;
       return;
     }
     if (files.length > MAX_FILES) return refuse("import: more than " + MAX_FILES + " files");
@@ -91,15 +123,56 @@
       total += f.size;
     }
     if (total > MAX_TOTAL) return refuse("import: over " + MAX_TOTAL + " bytes in all");
-    if (!confirmReplace(files.length)) return refuse("import: cancelled, the files already imported are kept");
+    if (!confirmReplace(files.length)) {
+      // The user's own answer: said in the view, not kept in the header.
+      const msg = "import: cancelled, the files already imported are kept";
+      inView(msg);
+      return note(msg);
+    }
+    const mine = ++seq;
+    const refuseMine = (msg) => refuse(msg, mine);
     const names = [];
     const texts = [];
-    for (const f of files) {
-      names.push(f.name);
-      texts.push(await f.text());
+    const failed = (e) => refuseMine("import: failed: " + String((e && e.message) || e).slice(0, 200));
+    const earlier = turn;
+    let ahead = true; // an earlier one has yet to go to Go
+    earlier.then(() => { ahead = false; });
+    let done;
+    turn = Promise.all([earlier, new Promise((r) => (done = r))]);
+    let answer;
+    try {
+      for (const f of files) {
+        names.push(f.name);
+        try {
+          texts.push(await f.text());
+        } catch (_) {
+          return refuseMine("import: " + quoted(f.name) + " could not be read (a folder, or a file the browser may not read)");
+        }
+      }
+      // No time limit: a slow read that is valid must not be dropped.
+      if (ahead) {
+        const msg = "import: " + (names.length === 1 ? quoted(names[0]) : names.length + " files") + " waiting: an earlier drop is still being read";
+        if (typeof window.__wctrPageRefusal === "function") window.__wctrPageRefusal(msg);
+        note(msg);
+      }
+      await earlier;
+      try {
+        answer = window.__wctrComposeImport(names, texts);
+      } catch (e) {
+        return failed(e);
+      }
+    } finally {
+      done(); // the next one may go: this one is with Go, or never will be
     }
-    const err = await window.__wctrComposeImport(names, texts);
-    status(err ? err : "imported " + names.length + " file(s)", !err);
+    let err;
+    try {
+      err = await answer;
+    } catch (e) {
+      return failed(e);
+    }
+    if (err) return refuseMine(err);
+    // A later drop's refusal, or a later export's, stays.
+    status("imported " + names.length + " file(s)", refused <= mine ? true : undefined);
   }
 
   function pick() {
@@ -133,8 +206,7 @@
       status("exported " + a.download);
     } catch (err) {
       // Go has already reported the refusal to the view; keep the page's record.
-      last = String(err);
-      try { window.dispatchEvent(new CustomEvent("wctr-compose", { detail: last })); } catch (_) { /* ignored */ }
+      note(String(err));
     }
   }
 

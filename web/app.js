@@ -49,8 +49,9 @@
     document.body.classList.remove("noticed");
   };
   // A compose import refused (compose-io.js); an empty message takes the line
-  // away. Ctrl+Shift+X dismisses it: a terminal sends nothing for Ctrl+Shift
-  // with a letter, so the shell loses no key.
+  // away. Ctrl+Shift+X dismisses it, and is taken from the page only while the
+  // line is shown: xterm (terminal only) sends nothing for Ctrl+Shift with a
+  // letter, the dashboard's terminal may.
   const refusal = document.getElementById("refusal");
   const announce = document.getElementById("announce");
   // Where the keys go back to: the terminal or the dashboard, once there.
@@ -65,10 +66,18 @@
     refused("");
     focusMain();
   };
+  let heldCode = null; // the code of the dismissing press, while it is still down
   window.addEventListener("keydown", (e) => {
-    if (refusal.hidden || !e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || e.key.toLowerCase() !== "x") return;
+    if (typeof e.key !== "string") return; // no key: an autofill's event
+    // The letter x, or, on a layout with no Latin letter there, its place.
+    const x = e.key.toLowerCase() === "x" || (e.code === "KeyX" && !/^[a-z]$/i.test(e.key));
+    if (e.code === heldCode && !e.repeat) heldCode = null; // pressed again
+    const repeat = e.code === heldCode;
+    if (!repeat && (refusal.hidden || !x || !e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey)) return;
     e.preventDefault();
     e.stopPropagation();
+    if (repeat) return;
+    heldCode = e.code;
     dismiss();
   }, true);
   window.__wctrPageRefusal = refused;
@@ -78,10 +87,30 @@
     window.__wctrDashboard = s;
     window.dispatchEvent(new Event("wctr-dashboard"));
   };
+  // "failed" has two causes, kept apart. An engine that fails before the
+  // dashboard is ready (its start begun or not) may be replaced by another
+  // (start); the page's own failure (service worker, dashboard.wasm) is only
+  // repaired by a reload.
+  let engineBroke = false;
+  let dashboardBroke = false;
+  const engineFailed = () => {
+    if (window.__wctrDashboard === "ready") return;
+    engineBroke = true;
+    dashboardIs("failed");
+  };
+  const dashboardFailed = () => {
+    dashboardBroke = true;
+    dashboardIs("failed");
+  };
+  const engineRestarted = () => {
+    if (!engineBroke) return;
+    engineBroke = false;
+    if (!dashboardBroke) dashboardIs("");
+  };
 
   if (!window.crossOriginIsolated) {
     if (!("serviceWorker" in navigator)) {
-      dashboardIs("failed");
+      dashboardFailed();
       say("this browser cannot isolate the page (no service worker): containers need SharedArrayBuffer");
       return;
     }
@@ -97,12 +126,12 @@
             navigator.serviceWorker.addEventListener("controllerchange", () => location.reload());
           }
         } else {
-          dashboardIs("failed");
+          dashboardFailed();
           say("cross-origin isolation failed: containers need SharedArrayBuffer");
         }
       },
       (err) => {
-        dashboardIs("failed");
+        dashboardFailed();
         say("service worker registration failed: " + err);
       },
     );
@@ -211,7 +240,7 @@
   // dashboard.wasm downloads and compiles while the engine worker starts;
   // it runs once the engine is ready.
   const dashModule = dash ? WebAssembly.compileStreaming(fetch("dashboard.wasm?v=" + build)) : null;
-  if (dashModule) dashModule.catch(() => dashboardIs("failed")); // said in the header when it is awaited
+  if (dashModule) dashModule.catch(dashboardFailed); // said in the header when it is awaited
   let engine = null;
   let persistAsked = false;
   const askPersist = () => {
@@ -242,14 +271,15 @@
           if (window.__dashboard) {
             clearInterval(t);
             state.dashboardReadyMs = performance.now() - state.t0;
-            dashboardIs("ready");
+            // An engine that failed meanwhile stays failed.
+            if (window.__wctrDashboard !== "failed") dashboardIs("ready");
             // A header line shows the header again: not with a start long over.
             if (status.textContent === "starting the dashboard…") say("dashboard ready");
           }
         }, 20);
       },
       (err) => {
-        dashboardIs("failed");
+        dashboardFailed();
         say("the dashboard failed to load: " + err);
       },
     );
@@ -414,6 +444,7 @@
   };
 
   function start() {
+    engineRestarted();
     state.owner = true;
     untell();
     term.focus(); // after "Use it here", focus was on the (now hidden) button
@@ -563,14 +594,15 @@
           });
           break;
         case "fatal":
-          if (!state.dashboard) dashboardIs("failed");
+          // The GPU host's own failure is not the dashboard's.
+          if (e.target !== window.__wctrGpuHost) engineFailed();
           say("engine failed: " + m.message);
           term.writeln("\r\nengine failed: " + m.message);
           break;
       }
     };
     engine.onerror = (e) => {
-      if (!state.dashboard) dashboardIs("failed");
+      engineFailed();
       say("engine worker error: " + (e.message || e));
     };
   }
