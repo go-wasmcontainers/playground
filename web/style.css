@@ -38,13 +38,16 @@ header a {
 #status {
   color: var(--muted);
 }
-#notice {
+#notice,
+#update {
   color: var(--fg);
 }
-#notice[hidden] {
+#notice[hidden],
+#update[hidden] {
   display: none;
 }
-#notice button {
+#notice button,
+#update button {
   font: inherit;
   color: HighlightText;
   background: Highlight;
@@ -201,6 +204,7 @@ body.dash header {
 body.dash.running header {
   display: none;
 }
-body.dash.running.noticed header {
+body.dash.running.noticed header,
+body.dash.running.updatable header {
   display: flex;
 }

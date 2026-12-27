@@ -17,6 +17,7 @@
   const el = document.getElementById("terminal");
   const status = document.getElementById("status");
   const notice = document.getElementById("notice");
+  const update = document.getElementById("update");
   const build = el.dataset.build;
   const dash = !/[?&]ui=terminal\b/.test(location.search);
   if (dash) {
@@ -28,15 +29,19 @@
   }
   const say = (s) => (status.textContent = s);
   // A line in the header with one action, or none.
-  const tell = (text, label, action) => {
-    notice.textContent = text + " ";
+  const line = (el, text, label, action) => {
+    el.textContent = text + " ";
     if (label) {
       const b = document.createElement("button");
       b.textContent = label;
       b.addEventListener("click", action);
-      notice.appendChild(b);
+      el.appendChild(b);
     }
-    notice.hidden = false;
+    el.hidden = false;
+  };
+  // One notice at a time, the latest; the update offer has a line of its own.
+  const tell = (text, label, action) => {
+    line(notice, text, label, action);
     document.body.classList.add("noticed");
   };
   const untell = () => {
@@ -81,10 +86,11 @@
       const offer = () => {
         if (!reg.waiting || !navigator.serviceWorker.controller) return;
         state.update = true;
-        tell("A new version of the playground is ready.", "Reload to update", () => {
+        line(update, "A new version of the playground is ready.", "Reload to update", () => {
           switching = true;
           reg.waiting.postMessage("activate");
         });
+        document.body.classList.add("updatable");
       };
       navigator.serviceWorker.addEventListener("controllerchange", () => {
         if (switching) location.reload();

@@ -292,7 +292,40 @@ func persistence(t *testing.T, pw *playwright.Playwright, browserName, mode stri
 		if got := b.eval(`() => window.__playground.state.build`); got != old {
 			t.Fatalf("%s: switched to %v before being asked", b.who, got)
 		}
-		if err := page.Locator("#notice button").Click(); err != nil {
+		// Other notices come and go; the offer stays until it is taken
+		// (playground#47). A reload finds the new build already waiting, so
+		// the offer is made before the engine starts.
+		reload := page.Locator(`button:text-is("Reload to update")`)
+		offered := func(when string) {
+			t.Helper()
+			b.ready()
+			b.until("no update offered "+when, `() => window.__playground.state.update === true`, 30*time.Second)
+			if ok, err := reload.IsVisible(); err != nil || !ok {
+				t.Fatalf("%s: %s: \"Reload to update\" is not visible (%v)", b.who, when, err)
+			}
+		}
+		if _, err := page.Reload(); err != nil {
+			t.Fatal(err)
+		}
+		offered("on the terminal page, engine started")
+		// The dashboard says it restored the containers; OK closes that one.
+		if _, err := page.Goto(strings.TrimSuffix(url, "?ui=terminal")); err != nil {
+			t.Fatal(err)
+		}
+		offered("beside the dashboard's Restored notice")
+		ok := page.Locator(`button:text-is("OK")`)
+		if err := ok.Click(); err != nil {
+			t.Fatalf("%s: no Restored notice on the dashboard: %v", b.who, err)
+		}
+		offered("after that notice's OK")
+		if _, err := page.Goto(url); err != nil {
+			t.Fatal(err)
+		}
+		offered("back on the terminal page")
+		if got := b.eval(`() => window.__playground.state.build`); got != old {
+			t.Fatalf("%s: switched to %v before being asked", b.who, got)
+		}
+		if err := reload.Click(); err != nil {
 			t.Fatal(err)
 		}
 		b.until("not on the new build", fmt.Sprintf(`() => !!(window.__playground && window.__playground.state.build === %q)`, next), 30*time.Second)
