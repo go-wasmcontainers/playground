@@ -119,9 +119,17 @@ self.addEventListener("install", (e) => {
 self.addEventListener("activate", (e) => {
   e.waitUntil(
     (async () => {
-      for (const k of await caches.keys()) {
-        if (k.startsWith("shell-") && k !== CACHE) {
-          await caches.delete(k); // older builds; wctr-modules is the engine's
+      // Older builds go; wctr-modules is the engine's. A newer build, still
+      // installing or already waiting, has its shell here too, and nothing
+      // says which is which: then all stay, and that build's own activation
+      // clears them. Listed before asking: a shell in the list has its
+      // worker started already.
+      const keys = await caches.keys();
+      if (!self.registration.installing && !self.registration.waiting) {
+        for (const k of keys) {
+          if (k.startsWith("shell-") && k !== CACHE) {
+            await caches.delete(k);
+          }
         }
       }
       await self.clients.claim();
