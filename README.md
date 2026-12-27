@@ -34,8 +34,8 @@ terminal alone, on xterm.js, stays at
 > by name ([Networking](#networking)). One `wctr` command per line; the
 > `shell` image gives a shell, and a line with `exec -i` gets what you type
 > (v0.4.0). `-p` publishes a container's HTTP server to your browser, not to
-> your machine, and opens it on a second origin (tested end to end in
-> Chromium; [Networking](#networking)).
+> your machine: after `-p 8080:80`, click **open :8080** to see it on a
+> second origin (tested end to end in Chromium; [Networking](#networking)).
 
 ## Look
 
@@ -282,7 +282,9 @@ browser without WebGPU, gets no adapter: these images print
   `..`); an import that breaks a bound is refused whole and leaves the previous
   files as they were. With it empty, compose answers `no Compose file found`.
   Files are imported with the dashboard's *Import compose* button (Topology
-  view) or by dropping them on the page.
+  view) or by dropping them on the page. Both need the dashboard: the
+  terminal-only UI refuses them. A second import asks first, then replaces all
+  the files of the first.
 
 Last, **every pkgx `wasip1/wasm` bottle**, taken from `ghcr.io/go-pkgx/packages`
 at build time. The list is not typed anywhere: `go run ./cmd/site build --pkgx`
@@ -382,9 +384,11 @@ the WasmEdge socket calls of a guest's WASI imports and answers its DNS
 queries with the network's names, so a stock Go program using
 [stealthrocket/net](https://github.com/stealthrocket/net) runs unchanged —
 the `net` image is one (`serve`, `get`, `bench`, `udp-echo`, `udp`,
-`lookup`, `dial`). Until you join a class (below), nothing on these
-networks leaves the page; there is no route to the Internet or to the
-machine.
+`lookup`, `dial`). These networks have no Internet access and no route to the
+machine, and they stay inside the page unless you join a class (below); `-p`
+publishes a container's HTTP server to your browser only. A relay can give
+outbound access to a class, but only to one that requires a login, and the
+page sends none, so it cannot join such a class.
 
 Measured (`net bench`: 200 sequential GETs, then one 8 MiB GET, between two
 containers on the bridge), Apple M4 Max, load 16–19 so indicative:
@@ -637,11 +641,14 @@ xterm.js (keys, raw) ─────► console: engine's cli/lineedit + session
   `default-src 'self'`, `connect-src 'self'`, `script-src 'self'
   'wasm-unsafe-eval'` (WebAssembly, no `eval`), no inline script; xterm.js
   is served from the site (fetched from npm, checked against the registry's
-  sha512). One exception, for pinned LLM weights (`wctr run --model`): the
-  engine worker's `connect-src` also lists `https://huggingface.co` and
-  `https://us.aws.cdn.hf.co` (the CDN Hugging Face redirects to), nothing
-  broader; the page itself keeps `'self'` (tested, fuzzed). The bytes are
-  checked (size, then sha256) against the engine's registry before any use.
+  sha512). Two exceptions, both in the engine worker's `connect-src` only:
+  for pinned LLM weights (`wctr run --model`) it also lists
+  `https://huggingface.co` and `https://us.aws.cdn.hf.co` (the CDN Hugging
+  Face redirects to), and for a class it lists `https://` and `wss://` of the
+  one relay host you entered ([Networking](#networking)). Nothing broader; the
+  page itself keeps `'self'` (tested, fuzzed). The weights are checked (size,
+  then sha256) against the engine's registry before any use. The view tab of
+  `-p` is a separate page, which frames the usercontent site.
 - Container output is hostile: before it reaches xterm.js the engine keeps
   text, `\t \n \r \b`, colours (SGR) and erase-in-line, and drops every other
   escape (OSC 52 clipboard writes, OSC 8 links, title and report sequences

@@ -13,7 +13,8 @@ wctr run --rm --gpu mnist gpu  # digit 7, on the GPU
 ```
 
 The `gpu` target needs `--gpu` and a browser with WebGPU. Otherwise it fails
-with "unsupported operation"; it does not fall back to the CPU.
+with "unsupported operation"; it does not fall back to the CPU. A software
+(fallback) WebGPU adapter is refused, and fails the same way.
 
 - `mnist-12.onnx`: ONNX Model Zoo, `validated/vision/classification/mnist`,
   MIT (model card).
